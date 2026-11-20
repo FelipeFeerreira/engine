@@ -1,0 +1,6 @@
+build/
+logs/
+*.o
+*.csv
+.vscode/
+compile_commands.json
