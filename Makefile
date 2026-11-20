@@ -2,7 +2,7 @@
 # Quando o cmake existir, o CMakeLists.txt faz o mesmo.
 CXX      ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -g -Wall -Wextra -Wpedantic
-CPPFLAGS += -Isrc
+CPPFLAGS += -Isrc -Ithird_party/glm
 LDFLAGS  +=
 
 SDL3_CFLAGS := $(shell pkg-config --cflags sdl3 2>/dev/null)
