@@ -81,7 +81,22 @@ public:
         mesh_cubo_ = cubo;
         mesh_plano_ = plano;
     }
-    void set_modelo(std::uint32_t m) { mesh_modelo_ = m; }
+    struct ModeloParte {
+        std::uint32_t mesh = 0;
+        Color cor{1.0f, 1.0f, 1.0f, 1.0f};
+        Vec3 pos{0.0f, 0.0f, 0.0f};
+    };
+    void set_modelo(const std::vector<ModeloParte>& partes) { modelo_ = partes; }
+    void set_modelo(std::uint32_t m) {
+        modelo_.clear();
+        if (m != 0) modelo_.push_back(ModeloParte{m, Color{1.0f, 1.0f, 1.0f, 1.0f}, Vec3(0.0f)});
+    }
+    // Câmera do arquivo glTF (perspectiva): fov/aspecto substituem o padrão do editor.
+    void set_camera_arquivo(bool tem, float fov_deg, float aspecto) {
+        camera_arquivo_ = tem;
+        fov_arquivo_ = fov_deg;
+        aspecto_arquivo_ = aspecto;
+    }
     bool view_3d() const { return view_3d_; }
     void set_view_3d(bool on) { view_3d_ = on; }
     void toggle_view_3d() { view_3d_ = !view_3d_; }
@@ -158,6 +173,10 @@ private:
     std::uint32_t mesh_cubo_ = 0;
     std::uint32_t mesh_plano_ = 0;
     std::uint32_t mesh_modelo_ = 0;
+    std::vector<ModeloParte> modelo_;
+    bool camera_arquivo_ = false;
+    float fov_arquivo_ = 60.0f;
+    float aspecto_arquivo_ = 0.0f;
     Camera3D camera3d_;
     float tempo_3d_ = 0.0f;
     bool reload_enabled_ = true;

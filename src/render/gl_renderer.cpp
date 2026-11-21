@@ -106,6 +106,7 @@ in vec3 vNormal;
 in vec3 vMundo;
 in vec4 vCor;              // material (rgb) + alpha
 uniform vec3 uLuzDir;      // direção em que a luz viaja
+uniform vec3 uLuzCor;      // cor da luz principal
 uniform vec3 uLuz2Dir;     // segunda luz direcional (sem sombra)
 uniform float uLuz2;       // intensidade da segunda luz (0 = desligada)
 uniform float uAmbiente;   // 0..1
@@ -139,7 +140,7 @@ void main() {
     float sombra = fator_sombra();
     float ndl2 = max(dot(n, -normalize(uLuz2Dir)), 0.0);      // luz 2 (sem sombra)
     float luz = uAmbiente + (1.0 - uAmbiente) * ndl * sombra + uLuz2 * ndl2;
-    oCor = vec4(vCor.rgb * luz, vCor.a);                      // material: cor + alpha
+    oCor = vec4(vCor.rgb * luz * uLuzCor, vCor.a);            // material: cor + alpha
 }
 )GLSL";
 
@@ -250,6 +251,7 @@ public:
             u3_bias_ = glGetUniformLocation(program3d_, "uBias");
             u3_luz2dir_ = glGetUniformLocation(program3d_, "uLuz2Dir");
             u3_luz2_ = glGetUniformLocation(program3d_, "uLuz2");
+            u3_luzcor_ = glGetUniformLocation(program3d_, "uLuzCor");
             u3_cor4_ = glGetUniformLocation(program3d_, "uCor");
             u3_inst_ = glGetUniformLocation(program3d_, "uInstanciado");
         }
@@ -575,6 +577,12 @@ public:
         ENG_INFO("render", "sombra %s", on ? "ligada" : "desligada");
     }
 
+    void set_light(const Vec3& direcao, const Color& cor) override {
+        const float len = glm::length(direcao);
+        if (len > 1e-6f) luz_dir_ = direcao / len;
+        luz_cor_ = cor;
+    }
+
     void set_second_light(float intensidade) override {
         luz2_ = intensidade < 0.0f ? 0.0f : intensidade;
     }
@@ -774,7 +782,7 @@ private:
 
     void desenhar_sombra() {
         if (!shadow_enabled_ || frame_op_.empty() || !shadow_fbo_ || !program_shadow_) return;
-        const Vec3 dir = glm::normalize(Vec3(-0.55f, -1.0f, -0.35f));
+        const Vec3 dir = luz_dir_;
         const Vec3 olho = -dir * 18.0f;
         const Mat4 v = glm::lookAt(olho, Vec3(0.0f), Vec3(0.0f, 1.0f, 0.0f));
         const Mat4 pr = glm::ortho(-8.0f, 8.0f, -8.0f, 8.0f, 0.1f, 40.0f);
@@ -806,7 +814,8 @@ private:
         const Mat4 vp = cam3d_.view_proj();
         glUniformMatrix4fv(u3_viewproj_, 1, GL_FALSE, &vp[0][0]);
         glUniformMatrix4fv(u3_lightvp_, 1, GL_FALSE, &light_vp_[0][0]);
-        glUniform3f(u3_luz_, -0.55f, -1.0f, -0.35f);
+        glUniform3f(u3_luz_, luz_dir_.x, luz_dir_.y, luz_dir_.z);
+        glUniform3f(u3_luzcor_, luz_cor_.r, luz_cor_.g, luz_cor_.b);
         glUniform3f(u3_luz2dir_, 0.35f, -0.5f, -1.0f);  // segunda luz, da frente
         glUniform1f(u3_luz2_, luz2_);
         glUniform1f(u3_amb_, 0.22f);
@@ -871,6 +880,7 @@ private:
     GLint u3_bias_ = -1;
     GLint u3_luz2dir_ = -1;
     GLint u3_luz2_ = -1;
+    GLint u3_luzcor_ = -1;
     GLint u3_cor4_ = -1;
     GLint u3_inst_ = -1;
     GLint us_inst_ = -1;
@@ -886,6 +896,8 @@ private:
     std::vector<Chunk> frame_op_;
     std::vector<Chunk> frame_tr_;
     float luz2_ = 0.35f;
+    Vec3 luz_dir_{-0.55f, -1.0f, -0.35f};
+    Color luz_cor_{1.0f, 1.0f, 1.0f, 1.0f};
     int mesh_color_frame_ = 0;
     std::uint32_t next_mesh_ = 1;
     Camera3D cam3d_;

@@ -393,16 +393,27 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
     if (!playing_ && view_3d_) {
         // Passada 3D (M4 parte 1): câmera orbitando, cubo girando, luz direcional,
         // teste de profundidade ligado pelo backend.
-        camera3d_.set_perspective(60.0f, vp_w > 0.0f && vp_h > 0.0f ? vp_w / vp_h : 16.0f / 9.0f,
-                                  0.1f, 100.0f);
+        // Perspectiva: se o arquivo glTF trouxe câmera, uso o fov dele; o aspecto vem do
+        // painel (o formato do arquivo seria o da tela original).
+        const float aspecto = vp_w > 0.0f && vp_h > 0.0f ? vp_w / vp_h : 16.0f / 9.0f;
+        camera3d_.set_perspective(camera_arquivo_ ? fov_arquivo_ : 60.0f, aspecto, 0.1f, 100.0f);
         camera3d_.orbit(Vec3(0.0f, 0.6f, 0.0f), 7.0f, tempo_3d_ * 18.0f, 22.0f);
         if (r.begin_3d(camera3d_)) {
             if (mesh_plano_ != 0) {
                 r.draw_mesh(mesh_plano_, glm::translate(Mat4(1.0f), Vec3(0.0f, -0.5f, 0.0f)),
                             Color{0.42f, 0.45f, 0.50f, 1.0f});
             }
-            // Modelo carregado de glTF (se houver); senão, o cubo gerado em memória.
-            const std::uint32_t girando = mesh_modelo_ != 0 ? mesh_modelo_ : mesh_cubo_;
+            // Modelo carregado de glTF: todas as partes, cada uma com a cor do arquivo.
+            if (!modelo_.empty()) {
+                for (const ModeloParte& parte : modelo_) {
+                    if (parte.mesh == 0) continue;
+                    Mat4 m = glm::translate(Mat4(1.0f), Vec3(parte.pos.x, parte.pos.y + 0.9f,
+                                                             parte.pos.z));
+                    m = glm::rotate(m, deg_to_rad(tempo_3d_ * 45.0f), Vec3(0.0f, 1.0f, 0.0f));
+                    r.draw_mesh(parte.mesh, m, parte.cor);
+                }
+            }
+            const std::uint32_t girando = modelo_.empty() && mesh_modelo_ != 0 ? mesh_modelo_ : 0;
             if (girando != 0) {
                 Mat4 giro = glm::rotate(glm::translate(Mat4(1.0f), Vec3(0.0f, 0.9f, 0.0f)),
                                         deg_to_rad(tempo_3d_ * 45.0f), Vec3(0.0f, 1.0f, 0.0f));

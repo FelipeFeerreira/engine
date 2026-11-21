@@ -1175,7 +1175,7 @@ void test_gltf() {
     CHECK(!nada.ok);
     CHECK(nada.erro.find("abrir") != std::string::npos);
 
-    // 3) buffer externo (.bin) é recusado com mensagem
+    // 3) buffer externo que não existe é erro claro (existir é suportado, ver abaixo)
     const std::string p_externo = "/tmp/opencode/gltf-externo.gltf";
     if (std::FILE* f = std::fopen(p_externo.c_str(), "w")) {
         std::fputs(R"({"asset":{"version":"2.0"},"buffers":[{"uri":"dados.bin","byteLength":36}],
@@ -1188,7 +1188,7 @@ void test_gltf() {
     CHECK(escreveu);
     const GltfResult externo = load_gltf_mesh(p_externo);
     CHECK(!externo.ok);
-    CHECK(externo.erro.find("uri externa") != std::string::npos);
+    CHECK(externo.erro.find("buffer externo nao encontrado") != std::string::npos);
 
     // 4) sem NORMAL: gera normal suave e avisa (não recusa mais)
     // tira o NORMAL do cubo.gltf real (renomeando a chave) para exercitar a geração
@@ -1234,7 +1234,7 @@ void test_gltf() {
 
     const std::string p_modo = "/tmp/opencode/gltf-modo.gltf";
     if (std::FILE* f = std::fopen(p_modo.c_str(), "w")) {
-        std::fputs(R"({"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":0},"indices":0,"mode":5}]}]})", f);
+        std::fputs(R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":12,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAA"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":0},"indices":0,"mode":5}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],"bufferViews":[{"buffer":0,"byteLength":12}]})", f);
         std::fclose(f);
     }
     const GltfResult modo = load_gltf_mesh(p_modo);
@@ -1251,6 +1251,83 @@ void test_gltf() {
     (void)decode_data_uri("data:application/octet-stream;base64,@@@@", &ok);
     CHECK(!ok);
     CHECK(decode_data_uri("nao-e-data-uri", &ok).empty());
+}
+
+// ---- M4 parte 4: glTF com vários meshes, .bin externo, câmera e luz -------------
+
+void test_gltf_cena_completa() {
+    using namespace eng;
+    const GltfCena c = load_gltf("assets/models/dois-meshes.gltf");
+    CHECK(c.ok);
+    CHECK(c.erro.empty());
+    CHECK(c.meshes.size() == 3);
+    CHECK(c.primitivas_total == 4);
+    CHECK(c.meshes[2].primitivas.size() == 2);  // duas primitivas no MESMO mesh
+    CHECK(c.vertices_total() == 96);            // 4 primitivas x 24 vertices
+    CHECK(c.nos.size() == 3);
+    CHECK_NEAR(c.nos[0].translacao.x, -1.3f, 1e-4f);
+    CHECK_NEAR(c.nos[1].translacao.x, 1.3f, 1e-4f);
+    CHECK(c.nos[0].mesh == 0);
+    CHECK(c.nos[2].mesh == 2);
+
+    // material por primitiva: cor que o arquivo diz
+    CHECK_NEAR(c.meshes[0].primitivas[0].cor.r, 0.92f, 1e-4f);
+    CHECK_NEAR(c.meshes[0].primitivas[0].cor.g, 0.12f, 1e-4f);
+    CHECK_NEAR(c.meshes[1].primitivas[0].cor.b, 0.95f, 1e-4f);
+    CHECK(c.meshes[0].primitivas[0].material == "vermelho");
+
+    // câmera do arquivo (yfov 0,7854 rad = 45 graus)
+    CHECK(c.camera.presente);
+    CHECK_NEAR(c.camera.yfov_deg, 45.0f, 0.2f);
+    CHECK_NEAR(c.camera.znear, 0.2f, 1e-4f);
+    CHECK_NEAR(c.camera.zfar, 300.0f, 1e-3f);
+    CHECK_NEAR(c.camera.aspecto, 0.0f, 1e-6f);  // não veio no arquivo
+
+    // luz direcional do arquivo
+    CHECK(c.luz.presente);
+    CHECK_NEAR(c.luz.cor.r, 1.0f, 1e-4f);
+    CHECK_NEAR(c.luz.cor.g, 0.92f, 1e-4f);
+    CHECK_NEAR(c.luz.intensidade, 1.4f, 1e-4f);
+    CHECK_NEAR(glm::length(c.luz.direcao), 1.0f, 1e-3f);
+    CHECK_NEAR(c.luz.direcao.y, -0.92f, 0.02f);
+
+    // .bin EXTERNO dá o mesmo resultado do buffer embutido
+    const GltfCena ext = load_gltf("assets/models/externo.gltf");
+    const GltfCena emb = load_gltf("assets/models/embutido.gltf");
+    CHECK(ext.ok);
+    CHECK(emb.ok);
+    CHECK(ext.erro.empty());
+    CHECK(ext.vertices_total() == 24);
+    CHECK(ext.vertices_total() == emb.vertices_total());
+    CHECK(ext.meshes[0].primitivas[0].mesh.indices.size() ==
+          emb.meshes[0].primitivas[0].mesh.indices.size());
+    bool identico = true;
+    const auto& ve = ext.meshes[0].primitivas[0].mesh.vertices;
+    const auto& vb = emb.meshes[0].primitivas[0].mesh.vertices;
+    if (ve.size() != vb.size()) identico = false;
+    for (std::size_t i = 0; i < ve.size() && i < vb.size(); ++i) {
+        if (std::fabs(ve[i] - vb[i]) > 1e-6f) identico = false;
+    }
+    CHECK(identico);  // diferença zero entre .bin e base64
+
+    // .bin que não existe: erro claro
+    const std::string p_quebrado = "/tmp/opencode/gltf-bin-faltando.gltf";
+    if (std::FILE* f = std::fopen(p_quebrado.c_str(), "w")) {
+        std::fputs(R"({"asset":{"version":"2.0"},"buffers":[{"uri":"nao-existe.bin","byteLength":36}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":0,"mode":4}]}]})", f);
+        std::fclose(f);
+    }
+    const GltfCena quebrado = load_gltf(p_quebrado);
+    CHECK(!quebrado.ok);
+    CHECK(quebrado.erro.find("buffer externo nao encontrado") != std::string::npos);
+
+    // arquivo sem câmera e sem luz: mantém o padrão e registra no aviso
+    const GltfCena simples = load_gltf("assets/models/cubo.gltf");
+    CHECK(simples.ok);
+    CHECK(!simples.camera.presente);
+    CHECK(!simples.luz.presente);
+    CHECK(simples.avisos.find("sem camera") != std::string::npos);
+    CHECK(simples.avisos.find("sem luz") != std::string::npos);
 }
 
 }  // namespace
@@ -1290,6 +1367,7 @@ int main() {
     test_camera3d();
     test_mesh_dados();
     test_gltf();
+    test_gltf_cena_completa();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

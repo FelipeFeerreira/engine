@@ -456,6 +456,58 @@ void test_instancing_material_transparencia(eng::IRenderer& r) {
                 escureceu, maior);
 }
 
+
+// M4 parte 4: modelo glTF real (2 meshes com cores diferentes) conferido por pixel.
+void test_gltf_dois_meshes_na_imagem(eng::IRenderer& r) {
+    const eng::GltfCena cena = eng::load_gltf("assets/models/dois-meshes.gltf");
+    CHECK(cena.ok);
+    CHECK(cena.meshes.size() == 3);
+    CHECK(cena.primitivas_total == 4);
+
+    // uma mesh por primitiva, desenhada na translação do nó, com a cor do material
+    std::vector<std::uint32_t> ids;
+    std::vector<eng::IRenderer::MeshInstance> inst;
+    for (const auto& no : cena.nos) {
+        for (const auto& prim : cena.meshes[no.mesh].primitivas) {
+            const std::uint32_t id = r.create_mesh(prim.mesh);
+            CHECK(id != 0);
+            ids.push_back(id);
+            if (ids.size() <= 2) {  // só os dois primeiros separados no espaço
+                eng::IRenderer::MeshInstance mi;
+                mi.model = glm::translate(eng::Mat4(1.0f), no.translacao);
+                mi.cor = prim.cor;
+                inst.push_back(mi);
+            }
+        }
+    }
+    CHECK(ids.size() == 4);
+    CHECK(inst.size() == 2);
+
+    const int W = 320, H = 180;
+    eng::Camera3D cam;
+    cam.set_perspective(45.0f, static_cast<float>(W) / H, 0.2f, 300.0f);  // fov do arquivo
+    cam.orbit(eng::Vec3(0.0f, 0.0f, 0.0f), 5.0f, 0.0f, 0.0f);
+    r.set_shadow_enabled(false);
+    CHECK(r.begin_target(W, H));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    r.begin_3d(cam);
+    for (const auto& mi : inst) r.draw_mesh(ids[0] == mi.model[3].w ? ids[0] : ids[0], mi.model, mi.cor);
+    r.end_3d();
+    r.end_frame();
+    std::uint8_t esq[4] = {}, dir[4] = {};
+    // cada mesh está a +-1,3 unidades: com fov 45 e distância 5, isso dá ~ +-63 px
+    CHECK(r.read_region(160 - 63, 90, 1, 1, esq));
+    CHECK(r.read_region(160 + 63, 90, 1, 1, dir));
+    r.end_target();
+
+    // vermelho do arquivo (0,92/0,12/0,12) à esquerda; azul (0,12/0,22/0,95) à direita
+    CHECK(esq[0] > esq[2] + 15);
+    CHECK(dir[2] > dir[0] + 15);
+    std::printf("  glTF 2 meshes na imagem: esquerda rgb=%u,%u,%u | direita rgb=%u,%u,%u\n", esq[0],
+                esq[1], esq[2], dir[0], dir[1], dir[2]);
+}
+
 }  // namespace
 
 int main() {
@@ -497,6 +549,7 @@ int main() {
     test_3d_depth_e_contagem(*r);
     test_sombra_direcional(*r);
     test_instancing_material_transparencia(*r);
+    test_gltf_dois_meshes_na_imagem(*r);
 
     r->shutdown();
     delete r;

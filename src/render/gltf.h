@@ -1,34 +1,89 @@
 #pragma once
-// Carregador glTF 2.0 MÍNIMO: um arquivo, um mesh indexado (posição + normal), sem
-// material/textura/animacão/skin/morph.
+// Carregador glTF 2.0 mínimo de verdade: vários meshes, várias primitivas, material por
+// primitiva, buffers embutidos (data URI) OU externos (.bin), e câmera/luz quando o
+// arquivo traz.
 //
-// Subconjunto aceito (o resto é RECUSADO com mensagem, não ignorado em silêncio):
-//   - .gltf (JSON) com `buffers[].uri` em data URI base64, ou .glb (container binário)
-//   - meshes[0].primitives[0], mode ausente ou 4 (TRIANGLES)
-//   - POSITION e NORMAL como VEC3 float (5126); índices ubyte/ushort/uint
-//   - accessor com byteOffset e byteStride (honrado); sparse NÃO
-//   - primitivas extras do mesmo mesh são ignoradas com aviso contado
+// Subconjunto ACEITO (o resto é recusado com mensagem, não ignorado em silêncio):
+//   - .gltf (JSON) e .glb (container binário com 1 chunk JSON + 1 chunk BIN)
+//   - buffers: data URI base64, .bin externo relativo ao .gltf, ou o BIN do GLB
+//   - TODOS os meshes e TODAS as primitivas (mode ausente ou 4 = TRIANGLES)
+//   - POSITION como VEC3 float; NORMAL opcional (se faltar, gera normal suave)
+//   - índices ubyte/ushort/uint; accessor com byteOffset/byteStride
+//   - material: `pbrMetallicRoughness.baseColorFactor` (cor; textura é ignorada)
+//   - nós com `mesh` + `translation` (posição do mesh na cena)
+//   - `cameras[0].perspective` (yfov/aspect/znear/zfar) e
+//     `extensions.KHR_lights_punctual.lights[0]` (direcional: cor, intensidade e
+//     `direction`; sem `direction`, fica a direção padrão e isso vai no log)
+// RECUSADO: accessor sparse, morph targets, mode != TRIANGLES, POSITION que não seja
+// float VEC3, primitiva sem POSITION ou sem índices, glTF 1.x.
 //
-// Recusado: buffer externo (.bin), .glb com mais de um chunk BIN, primitiva sem NORMAL,
-// accessor sparse, mode != TRIANGLES, POSITION que não seja float VEC3.
-//
-// Puro (nlohmann + memória), sem GL: o teste carrega arquivo e confere contagem sem GPU.
+// Puro (nlohmann + memória), sem GL: o teste carrega arquivo e confere sem GPU.
+#include <cstdint>
 #include <string>
 #include <vector>
 
+#include "core/math.h"
 #include "render/mesh.h"
+#include "render/render_types.h"
 
 namespace eng {
 
-struct GltfResult {
-    bool ok = false;
-    std::string erro;          // preenchido quando ok == false
-    std::string nome;          // nome do mesh no arquivo, se houver
+struct GltfPrimitiva {
     MeshData mesh;
-    int primitivas_ignoradas = 0;
-    std::string avisos;        // ex.: "material/textura ignorados"
+    Color cor{1.0f, 1.0f, 1.0f, 1.0f};
+    std::string material;
 };
 
+struct GltfMesh {
+    std::string nome;
+    std::vector<GltfPrimitiva> primitivas;
+};
+
+struct GltfCameraInfo {
+    bool presente = false;
+    float yfov_deg = 0.0f;
+    float aspecto = 0.0f;  // 0 = não veio no arquivo
+    float znear = 0.0f;
+    float zfar = 0.0f;
+};
+
+struct GltfLightInfo {
+    bool presente = false;
+    Vec3 direcao{-0.55f, -1.0f, -0.35f};
+    Color cor{1.0f, 1.0f, 1.0f, 1.0f};
+    float intensidade = 1.0f;
+};
+
+struct GltfCena {
+    bool ok = false;
+    std::string erro;
+    std::string avisos;
+    std::vector<GltfMesh> meshes;
+    struct No {
+        std::size_t mesh = 0;  // índice em `meshes`
+        Vec3 translacao{0.0f, 0.0f, 0.0f};
+    };
+    std::vector<No> nos;  // nós que apontam para um mesh, na ordem do arquivo
+    GltfCameraInfo camera;
+    GltfLightInfo luz;
+    int primitivas_total = 0;
+    int primitivas_ignoradas = 0;
+
+    std::size_t vertices_total() const;
+};
+
+// Compatibilidade: primeira primitiva do primeiro mesh (usado pelo bench e pelo editor
+// antigo). Para o modelo completo, use load_gltf.
+struct GltfResult {
+    bool ok = false;
+    std::string erro;
+    std::string nome;
+    MeshData mesh;
+    int primitivas_ignoradas = 0;
+    std::string avisos;
+};
+
+GltfCena load_gltf(const std::string& path);
 GltfResult load_gltf_mesh(const std::string& path);
 
 // Decodifica um data URI base64 (`data:...;base64,XXXX`). Vazio se não for data URI.

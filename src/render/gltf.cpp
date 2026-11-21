@@ -1,6 +1,7 @@
 #include "render/gltf.h"
 
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -16,8 +17,6 @@ constexpr std::uint32_t kGlbMagic = 0x46546C67;   // "glTF"
 constexpr std::uint32_t kChunkJson = 0x4E4F534A;  // "JSON"
 constexpr std::uint32_t kChunkBin = 0x004E4942;   // "BIN\0"
 
-std::string falha(const std::string& msg) { return msg; }
-
 int b64_valor(char c) {
     if (c >= 'A' && c <= 'Z') return c - 'A';
     if (c >= 'a' && c <= 'z') return c - 'a' + 26;
@@ -27,7 +26,167 @@ int b64_valor(char c) {
     return -1;
 }
 
+bool ler_arquivo(const std::string& caminho, std::vector<std::uint8_t>& out) {
+    std::ifstream f(caminho, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return true;
+}
+
+// Lê floats de um accessor (componentType 5126) com byteStride honrado.
+bool ler_floats(const oj& doc, const std::vector<std::vector<std::uint8_t>>& buffers,
+                const oj& acc, int componentes, std::vector<float>& out, std::string& erro) {
+    if (!acc.is_object() || !acc.contains("bufferView")) {
+        erro = "accessor sem bufferView";
+        return false;
+    }
+    if (acc.contains("sparse")) {
+        erro = "accessor sparse nao suportado";
+        return false;
+    }
+    const int comp = acc.value("componentType", 0);
+    if (comp != 5126) {
+        erro = "componentType " + std::to_string(comp) + " (esperado 5126 float) no " +
+               acc.value("type", std::string("?"));
+        return false;
+    }
+    const std::size_t count = acc.value("count", 0);
+    if (count == 0) {
+        erro = "accessor com count 0";
+        return false;
+    }
+    const int bv_index = acc.value("bufferView", 0);
+    if (!doc.contains("bufferViews") || bv_index < 0 ||
+        static_cast<std::size_t>(bv_index) >= doc["bufferViews"].size()) {
+        erro = "bufferView invalido";
+        return false;
+    }
+    const oj& bv = doc["bufferViews"][bv_index];
+    const int buf = bv.value("buffer", 0);
+    if (buf < 0 || static_cast<std::size_t>(buf) >= buffers.size()) {
+        erro = "buffer invalido no bufferView";
+        return false;
+    }
+    const std::size_t off_bv = bv.value("byteOffset", 0);
+    const std::size_t off_acc = acc.value("byteOffset", 0);
+    const std::size_t stride = bv.contains("byteStride") ? bv.value("byteStride", 0) : 0;
+    const std::size_t stride_ef =
+        stride > 0 ? stride : static_cast<std::size_t>(componentes) * sizeof(float);
+    const std::vector<std::uint8_t>& dados = buffers[static_cast<std::size_t>(buf)];
+    const std::size_t base = off_bv + off_acc;
+    if (base + (count - 1) * stride_ef + componentes * sizeof(float) > dados.size()) {
+        erro = "accessor passou do fim do buffer";
+        return false;
+    }
+    out.resize(count * static_cast<std::size_t>(componentes));
+    for (std::size_t i = 0; i < count; ++i) {
+        for (int c = 0; c < componentes; ++c) {
+            float v = 0.0f;
+            std::memcpy(&v, dados.data() + base + i * stride_ef + c * sizeof(float), sizeof(float));
+            out[i * static_cast<std::size_t>(componentes) + c] = v;
+        }
+    }
+    return true;
+}
+
+bool ler_indices(const oj& doc, const std::vector<std::vector<std::uint8_t>>& buffers,
+                 const oj& acc, std::vector<std::uint32_t>& out, std::string& erro) {
+    if (!acc.is_object() || !acc.contains("bufferView")) {
+        erro = "accessor de indices sem bufferView";
+        return false;
+    }
+    if (acc.contains("sparse")) {
+        erro = "accessor sparse nao suportado";
+        return false;
+    }
+    const int comp = acc.value("componentType", 0);
+    if (comp != 5121 && comp != 5123 && comp != 5125) {
+        erro = "indices componentType " + std::to_string(comp) + " (aceito 5121/5123/5125)";
+        return false;
+    }
+    const std::size_t count = acc.value("count", 0);
+    if (count == 0) {
+        erro = "accessor de indices com count 0";
+        return false;
+    }
+    const int bv_index = acc.value("bufferView", 0);
+    if (!doc.contains("bufferViews") || bv_index < 0 ||
+        static_cast<std::size_t>(bv_index) >= doc["bufferViews"].size()) {
+        erro = "bufferView invalido nos indices";
+        return false;
+    }
+    const oj& bv = doc["bufferViews"][bv_index];
+    const int buf = bv.value("buffer", 0);
+    if (buf < 0 || static_cast<std::size_t>(buf) >= buffers.size()) {
+        erro = "buffer invalido nos indices";
+        return false;
+    }
+    const std::size_t tam = comp == 5121 ? 1 : (comp == 5123 ? 2 : 4);
+    const std::size_t off_bv = bv.value("byteOffset", 0);
+    const std::size_t off_acc = acc.value("byteOffset", 0);
+    const std::size_t stride = bv.contains("byteStride") ? bv.value("byteStride", 0) : 0;
+    const std::size_t stride_ef = stride > 0 ? stride : tam;
+    const std::vector<std::uint8_t>& dados = buffers[static_cast<std::size_t>(buf)];
+    const std::size_t base = off_bv + off_acc;
+    if (base + (count - 1) * stride_ef + tam > dados.size()) {
+        erro = "indices passaram do fim do buffer";
+        return false;
+    }
+    out.resize(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uint8_t* q = dados.data() + base + i * stride_ef;
+        if (comp == 5121) {
+            out[i] = *q;
+        } else if (comp == 5123) {
+            std::uint16_t v = 0;
+            std::memcpy(&v, q, sizeof(v));
+            out[i] = v;
+        } else {
+            std::uint32_t v = 0;
+            std::memcpy(&v, q, sizeof(v));
+            out[i] = v;
+        }
+    }
+    return true;
+}
+
+// Normal suave quando o arquivo não traz NORMAL: soma a normal de cada triângulo.
+void gerar_normais_suaves(const std::vector<float>& pos, const std::vector<std::uint32_t>& idx,
+                          std::vector<float>& nor) {
+    const std::size_t n = pos.size() / 3;
+    nor.assign(pos.size(), 0.0f);
+    for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
+        const std::uint32_t a = idx[t], b = idx[t + 1], c = idx[t + 2];
+        if (a >= n || b >= n || c >= n) continue;
+        const Vec3 pa(pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]);
+        const Vec3 pb(pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]);
+        const Vec3 pc(pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]);
+        const Vec3 nf = glm::cross(pb - pa, pc - pa);
+        for (const std::uint32_t v : {a, b, c}) {
+            nor[v * 3 + 0] += nf.x;
+            nor[v * 3 + 1] += nf.y;
+            nor[v * 3 + 2] += nf.z;
+        }
+    }
+    for (std::size_t v = 0; v < n; ++v) {
+        const Vec3 soma(nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]);
+        const float len = glm::length(soma);
+        const Vec3 unit = len > 1e-6f ? soma / len : Vec3(0.0f, 1.0f, 0.0f);
+        nor[v * 3 + 0] = unit.x;
+        nor[v * 3 + 1] = unit.y;
+        nor[v * 3 + 2] = unit.z;
+    }
+}
+
 }  // namespace
+
+std::size_t GltfCena::vertices_total() const {
+    std::size_t n = 0;
+    for (const GltfMesh& m : meshes) {
+        for (const GltfPrimitiva& p : m.primitivas) n += p.mesh.vertex_count();
+    }
+    return n;
+}
 
 std::vector<std::uint8_t> decode_data_uri(const std::string& uri, bool* ok) {
     std::vector<std::uint8_t> out;
@@ -54,42 +213,38 @@ std::vector<std::uint8_t> decode_data_uri(const std::string& uri, bool* ok) {
     return out;
 }
 
-GltfResult load_gltf_mesh(const std::string& path) {
-    GltfResult r;
+GltfCena load_gltf(const std::string& path) {
+    GltfCena cena;
 
-    std::ifstream f(path, std::ios::binary);
-    if (!f) {
-        r.erro = falha("nao consegui abrir " + path);
-        return r;
+    std::vector<std::uint8_t> bytes;
+    if (!ler_arquivo(path, bytes)) {
+        cena.erro = "nao consegui abrir " + path;
+        return cena;
     }
-    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(f)),
-                                    std::istreambuf_iterator<char>());
     if (bytes.size() < 12) {
-        r.erro = falha("arquivo pequeno demais para glTF/GLB");
-        return r;
+        cena.erro = "arquivo pequeno demais para glTF/GLB";
+        return cena;
     }
 
     std::string json_texto;
     std::vector<std::uint8_t> glb_bin;
-    const bool glb = bytes.size() >= 4 &&
-                     std::memcmp(bytes.data(), &kGlbMagic, 4) == 0;
+    const bool glb = std::memcmp(bytes.data(), &kGlbMagic, 4) == 0;
     if (glb) {
-        std::uint32_t versao = 0, tamanho = 0, offset = 0, tipo = 0;
+        std::uint32_t versao = 0, tamanho = 0;
         std::memcpy(&versao, bytes.data() + 4, 4);
         std::memcpy(&tamanho, bytes.data() + 8, 4);
         if (versao != 2) {
-            r.erro = falha("GLB versao " + std::to_string(versao) + " (so aceito 2)");
-            return r;
+            cena.erro = "GLB versao " + std::to_string(versao) + " (so aceito 2)";
+            return cena;
         }
         if (tamanho > bytes.size()) {
-            r.erro = falha("GLB truncado: header diz " + std::to_string(tamanho) + " bytes, arquivo tem " +
-                           std::to_string(bytes.size()));
-            return r;
+            cena.erro = "GLB truncado";
+            return cena;
         }
         std::size_t p = 12;
         int n_bin = 0;
         while (p + 8 <= bytes.size()) {
-            std::uint32_t tam_chunk = 0;
+            std::uint32_t tam_chunk = 0, tipo = 0;
             std::memcpy(&tam_chunk, bytes.data() + p, 4);
             std::memcpy(&tipo, bytes.data() + p + 4, 4);
             const std::size_t inicio = p + 8;
@@ -104,16 +259,14 @@ GltfResult load_gltf_mesh(const std::string& path) {
                 }
             }
             p = inicio + tam_chunk;
-            offset = static_cast<std::uint32_t>(p);
         }
-        (void)offset;
         if (json_texto.empty()) {
-            r.erro = falha("GLB sem chunk JSON");
-            return r;
+            cena.erro = "GLB sem chunk JSON";
+            return cena;
         }
         if (n_bin > 1) {
-            r.erro = falha("GLB com " + std::to_string(n_bin) + " chunks BIN (so aceito 1)");
-            return r;
+            cena.erro = "GLB com " + std::to_string(n_bin) + " chunks BIN (so aceito 1)";
+            return cena;
         }
     } else {
         json_texto.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -123,265 +276,293 @@ GltfResult load_gltf_mesh(const std::string& path) {
     try {
         doc = oj::parse(json_texto);
     } catch (const std::exception& e) {
-        r.erro = falha(std::string("JSON invalido: ") + e.what());
-        return r;
+        cena.erro = std::string("JSON invalido: ") + e.what();
+        return cena;
     }
-
     if (!doc.contains("asset") || !doc["asset"].contains("version") ||
         !doc["asset"]["version"].is_string()) {
-        r.erro = falha("glTF sem asset.version");
-        return r;
+        cena.erro = "glTF sem asset.version";
+        return cena;
     }
     const std::string versao_txt = doc["asset"]["version"].get<std::string>();
     if (versao_txt.rfind("2", 0) != 0) {
-        r.erro = falha("glTF versao " + versao_txt + " (so aceito 2.x)");
-        return r;
+        cena.erro = "glTF versao " + versao_txt + " (so aceito 2.x)";
+        return cena;
     }
     if (!doc.contains("meshes") || !doc["meshes"].is_array() || doc["meshes"].empty()) {
-        r.erro = falha("glTF sem meshes");
-        return r;
-    }
-    const oj& mesh0 = doc["meshes"][0];
-    if (mesh0.contains("name") && mesh0["name"].is_string()) r.nome = mesh0["name"].get<std::string>();
-    if (!mesh0.contains("primitives") || !mesh0["primitives"].is_array() ||
-        mesh0["primitives"].empty()) {
-        r.erro = falha("mesh sem primitives");
-        return r;
-    }
-    r.primitivas_ignoradas = static_cast<int>(mesh0["primitives"].size()) - 1;
-    const oj& prim = mesh0["primitives"][0];
-
-    if (prim.contains("mode") && prim["mode"].is_number() && prim["mode"].get<int>() != 4) {
-        r.erro = falha("primitiva mode=" + std::to_string(prim["mode"].get<int>()) +
-                       " (so TRIANGLES = 4)");
-        return r;
-    }
-    if (prim.contains("targets")) {
-        r.erro = falha("morph targets nao suportados");
-        return r;
-    }
-    if (!prim.contains("attributes") || !prim["attributes"].is_object()) {
-        r.erro = falha("primitiva sem attributes");
-        return r;
-    }
-    const oj& attrs = prim["attributes"];
-    if (!attrs.contains("POSITION")) {
-        r.erro = falha("primitiva sem POSITION");
-        return r;
-    }
-    const bool tem_normal = attrs.contains("NORMAL");
-    if (!prim.contains("indices")) {
-        r.erro = falha("primitiva sem indices (so mesh indexada)");
-        return r;
+        cena.erro = "glTF sem meshes";
+        return cena;
     }
 
-    // Buffers: data URI no .gltf, ou o chunk BIN no .glb.
+    // Buffers: data URI, .bin externo (relativo ao .gltf) ou o BIN do GLB.
     std::vector<std::vector<std::uint8_t>> buffers;
+    const std::filesystem::path pasta = std::filesystem::path(path).parent_path();
     const oj vazio = oj::array();
     const oj& arr = doc.contains("buffers") ? doc["buffers"] : vazio;
     for (std::size_t i = 0; i < arr.size(); ++i) {
         const oj& b = arr[i];
         std::vector<std::uint8_t> dados;
+        bool tem = false;
         if (b.contains("uri") && b["uri"].is_string()) {
             const std::string uri = b["uri"].get<std::string>();
-            bool ok = false;
-            dados = decode_data_uri(uri, &ok);
-            if (!ok) {
-                r.erro = falha("buffer " + std::to_string(i) + " com uri externa (" + uri +
-                               "): so data URI base64 ou GLB");
-                return r;
+            if (uri.rfind("data:", 0) == 0) {
+                dados = decode_data_uri(uri, &tem);
+                if (!tem) {
+                    cena.erro = "buffer " + std::to_string(i) + " com data URI base64 invalido";
+                    return cena;
+                }
+            } else {
+                // .bin externo: caminho relativo à pasta do .gltf
+                const std::filesystem::path alvo = pasta / uri;
+                tem = ler_arquivo(alvo.string(), dados);
+                if (!tem) {
+                    cena.erro = "buffer externo nao encontrado: " + alvo.string();
+                    return cena;
+                }
+                ENG_INFO("gltf", "buffer externo %s: %zu bytes", alvo.string().c_str(),
+                         dados.size());
             }
         } else if (!glb_bin.empty()) {
             dados = glb_bin;
-        } else {
-            r.erro = falha("buffer " + std::to_string(i) + " sem dados");
-            return r;
+            tem = true;
+        }
+        if (!tem) {
+            cena.erro = "buffer " + std::to_string(i) + " sem dados";
+            return cena;
         }
         buffers.push_back(std::move(dados));
     }
     if (buffers.empty()) {
-        r.erro = falha("glTF sem buffers");
-        return r;
+        cena.erro = "glTF sem buffers";
+        return cena;
     }
 
-    const auto ler_accessor = [&](const oj& acc, int componentes, int tipo_float,
-                                  std::vector<float>* out_f, std::vector<std::uint32_t>* out_u,
-                                  std::string& erro) -> bool {
-        if (!acc.is_object() || !acc.contains("bufferView")) {
-            erro = "accessor sem bufferView";
-            return false;
+    // Cores dos materiais (baseColorFactor; textura é ignorada).
+    std::vector<Color> cores_material;
+    std::vector<std::string> nomes_material;
+    if (doc.contains("materials") && doc["materials"].is_array()) {
+        bool com_textura = false;
+        for (const auto& m : doc["materials"]) {
+            Color cor{1.0f, 1.0f, 1.0f, 1.0f};
+            if (m.contains("pbrMetallicRoughness") &&
+                m["pbrMetallicRoughness"].contains("baseColorFactor")) {
+                const auto& f = m["pbrMetallicRoughness"]["baseColorFactor"];
+                if (f.is_array() && f.size() >= 3) {
+                    cor = Color{f[0].get<float>(), f[1].get<float>(), f[2].get<float>(),
+                                f.size() >= 4 ? f[3].get<float>() : 1.0f};
+                }
+                if (m["pbrMetallicRoughness"].contains("baseColorTexture")) com_textura = true;
+            }
+            if (m.contains("pbrMetallicRoughness") &&
+                m["pbrMetallicRoughness"].contains("baseColorTexture")) {
+                com_textura = true;
+            }
+            cores_material.push_back(cor);
+            nomes_material.push_back(m.value("name", std::string("")));
         }
-        if (acc.contains("sparse")) {
-            erro = "accessor sparse nao suportado";
-            return false;
+        if (com_textura) {
+            cena.avisos += "textura de material ignorada (uso so a cor); ";
         }
-        const int comp = acc.value("componentType", 0);
-        const std::size_t count = acc.value("count", 0);
-        if (count == 0) {
-            erro = "accessor com count 0";
-            return false;
+    }
+
+    // Todos os meshes e todas as primitivas.
+    bool alguma_normal_gerada = false;
+    bool alguma_mode_ignorada = false;
+    for (const auto& m : doc["meshes"]) {
+        GltfMesh gm;
+        gm.nome = m.value("name", std::string("mesh"));
+        if (!m.contains("primitives") || !m["primitives"].is_array() || m["primitives"].empty()) {
+            cena.erro = "mesh '" + gm.nome + "' sem primitives";
+            return cena;
         }
-        if (comp != tipo_float) {
-            erro = "componentType " + std::to_string(comp) + " nao suportado aqui";
-            return false;
-        }
-        const std::string tipo_nome = acc.value("type", std::string());
-        // Tamanho do componente em bytes: o índice pode ser ubyte/ushort/uint.
-        int tam_comp = 4;
-        if (comp == 5120 || comp == 5121) tam_comp = 1;
-        else if (comp == 5122 || comp == 5123) tam_comp = 2;
-        const int por_vertice = componentes;
-        const int bv_index = acc.value("bufferView", 0);
-        if (!doc.contains("bufferViews") || bv_index < 0 ||
-            static_cast<std::size_t>(bv_index) >= doc["bufferViews"].size()) {
-            erro = "bufferView invalido";
-            return false;
-        }
-        const oj& bv = doc["bufferViews"][bv_index];
-        const int buf = bv.value("buffer", 0);
-        if (buf < 0 || static_cast<std::size_t>(buf) >= buffers.size()) {
-            erro = "buffer invalido no bufferView";
-            return false;
-        }
-        const std::size_t off_bv = bv.value("byteOffset", 0);
-        const std::size_t off_acc = acc.value("byteOffset", 0);
-        const std::size_t stride =
-            bv.contains("byteStride") ? bv.value("byteStride", 0) : 0;
-        const std::size_t stride_efetivo = stride > 0 ? stride
-                                                      : static_cast<std::size_t>(por_vertice) *
-                                                            static_cast<std::size_t>(tam_comp);
-        const std::vector<std::uint8_t>& dados = buffers[static_cast<std::size_t>(buf)];
-        const std::size_t base = off_bv + off_acc;
-        if (base + (count - 1) * stride_efetivo + por_vertice * tam_comp > dados.size()) {
-            erro = "accessor passou do fim do buffer (" + tipo_nome + ")";
-            return false;
-        }
-        if (out_f) out_f->resize(count * por_vertice);
-        if (out_u) out_u->resize(count);
-        for (std::size_t i = 0; i < count; ++i) {
-            const std::uint8_t* p = dados.data() + base + i * stride_efetivo;
-            for (int c = 0; c < por_vertice; ++c) {
-                if (out_f) {
-                    float v = 0.0f;
-                    std::memcpy(&v, p + c * tam_comp, sizeof(float));
-                    (*out_f)[i * por_vertice + c] = v;
+        for (const auto& prim : m["primitives"]) {
+            if (prim.contains("mode") && prim["mode"].is_number() &&
+                prim["mode"].get<int>() != 4) {
+                ++cena.primitivas_ignoradas;
+                alguma_mode_ignorada = true;
+                continue;  // ignora a primitiva, mas avisa no fim
+            }
+            if (prim.contains("targets")) {
+                cena.erro = "morph targets nao suportados";
+                return cena;
+            }
+            if (!prim.contains("attributes") || !prim["attributes"].is_object() ||
+                !prim["attributes"].contains("POSITION")) {
+                cena.erro = "primitiva do mesh '" + gm.nome + "' sem POSITION";
+                return cena;
+            }
+            if (!prim.contains("indices")) {
+                cena.erro = "primitiva do mesh '" + gm.nome + "' sem indices";
+                return cena;
+            }
+            const oj& attrs = prim["attributes"];
+            std::vector<float> pos, nor;
+            std::vector<std::uint32_t> idx;
+            std::string erro;
+            if (!ler_floats(doc, buffers, doc["accessors"][attrs["POSITION"].get<int>()], 3, pos,
+                            erro)) {
+                cena.erro = "POSITION (" + gm.nome + "): " + erro;
+                return cena;
+            }
+            const bool tem_normal = attrs.contains("NORMAL");
+            if (tem_normal &&
+                !ler_floats(doc, buffers, doc["accessors"][attrs["NORMAL"].get<int>()], 3, nor,
+                            erro)) {
+                cena.erro = "NORMAL (" + gm.nome + "): " + erro;
+                return cena;
+            }
+            if (!ler_indices(doc, buffers, doc["accessors"][prim["indices"].get<int>()], idx,
+                             erro)) {
+                cena.erro = "indices (" + gm.nome + "): " + erro;
+                return cena;
+            }
+            if (pos.size() % 3 != 0 || idx.size() % 3 != 0) {
+                cena.erro = "POSITION ou indices com tamanho invalido em '" + gm.nome + "'";
+                return cena;
+            }
+            if (tem_normal && nor.size() != pos.size()) {
+                cena.erro = "POSITION e NORMAL com contagens diferentes em '" + gm.nome + "'";
+                return cena;
+            }
+            if (!tem_normal) {
+                gerar_normais_suaves(pos, idx, nor);
+                alguma_normal_gerada = true;
+            }
+            GltfPrimitiva gp;
+            const std::size_t n = pos.size() / 3;
+            gp.mesh.vertices.resize(n * kMeshFloatsPerVertex);
+            for (std::size_t i = 0; i < n; ++i) {
+                gp.mesh.vertices[i * 6 + 0] = pos[i * 3 + 0];
+                gp.mesh.vertices[i * 6 + 1] = pos[i * 3 + 1];
+                gp.mesh.vertices[i * 6 + 2] = pos[i * 3 + 2];
+                gp.mesh.vertices[i * 6 + 3] = nor[i * 3 + 0];
+                gp.mesh.vertices[i * 6 + 4] = nor[i * 3 + 1];
+                gp.mesh.vertices[i * 6 + 5] = nor[i * 3 + 2];
+            }
+            gp.mesh.indices = std::move(idx);
+            if (!gp.mesh.valido()) {
+                cena.erro = "mesh invalido em '" + gm.nome + "' (indice fora do intervalo)";
+                return cena;
+            }
+            if (prim.contains("material") && prim["material"].is_number()) {
+                const std::size_t mat = prim["material"].get<std::size_t>();
+                if (mat < cores_material.size()) {
+                    gp.cor = cores_material[mat];
+                    gp.material = nomes_material[mat];
                 }
             }
-            if (out_u) {
-                const std::uint8_t* q = dados.data() + base + i * stride_efetivo;
-                std::uint32_t idx = 0;
-                if (comp == 5121) {
-                    idx = *q;
-                } else if (comp == 5123) {
-                    std::uint16_t v = 0;
-                    std::memcpy(&v, q, sizeof(v));
-                    idx = v;
+            gm.primitivas.push_back(std::move(gp));
+            ++cena.primitivas_total;
+        }
+        cena.meshes.push_back(std::move(gm));
+    }
+    if (cena.primitivas_total == 0) {
+        cena.erro = "nenhuma primitiva desenhavel (mode != TRIANGLES?)";
+        return cena;
+    }
+    if (alguma_normal_gerada) cena.avisos += "normal suave gerada (arquivo sem NORMAL); ";
+    if (alguma_mode_ignorada) {
+        cena.avisos += std::to_string(cena.primitivas_ignoradas) +
+                       " primitiva(s) com mode != TRIANGLES ignorada(s); ";
+    }
+
+    // Nós com mesh (posição da instância) e câmera/luz.
+    if (doc.contains("nodes") && doc["nodes"].is_array()) {
+        for (const auto& no : doc["nodes"]) {
+            if (!no.contains("mesh") || !no["mesh"].is_number()) continue;
+            GltfCena::No n;
+            n.mesh = no["mesh"].get<std::size_t>();
+            if (n.mesh >= cena.meshes.size()) continue;
+            if (no.contains("translation") && no["translation"].is_array() &&
+                no["translation"].size() >= 3) {
+                n.translacao = Vec3(no["translation"][0].get<float>(),
+                                    no["translation"][1].get<float>(),
+                                    no["translation"][2].get<float>());
+            }
+            cena.nos.push_back(n);
+        }
+    }
+    if (cena.nos.empty()) {
+        // Sem nós: desenha cada mesh na origem (não é erro).
+        for (std::size_t i = 0; i < cena.meshes.size(); ++i) {
+            GltfCena::No n;
+            n.mesh = i;
+            cena.nos.push_back(n);
+        }
+        cena.avisos += "sem nodes: meshes desenhados na origem; ";
+    }
+
+    if (doc.contains("cameras") && doc["cameras"].is_array() && !doc["cameras"].empty()) {
+        const auto& cam = doc["cameras"][0];
+        if (cam.contains("perspective")) {
+            const auto& p = cam["perspective"];
+            cena.camera.presente = true;
+            if (p.contains("yfov") && p["yfov"].is_number()) {
+                cena.camera.yfov_deg = rad_to_deg(p["yfov"].get<float>());
+            }
+            if (p.contains("aspectRatio") && p["aspectRatio"].is_number()) {
+                cena.camera.aspecto = p["aspectRatio"].get<float>();
+            }
+            cena.camera.znear = p.value("znear", 0.0f);
+            cena.camera.zfar = p.value("zfar", 0.0f);
+        }
+    }
+
+    if (doc.contains("extensions") && doc["extensions"].contains("KHR_lights_punctual")) {
+        const auto& ext = doc["extensions"]["KHR_lights_punctual"];
+        if (ext.contains("lights") && ext["lights"].is_array() && !ext["lights"].empty()) {
+            const auto& luz = ext["lights"][0];
+            const std::string tipo = luz.value("type", std::string(""));
+            if (tipo == "directional") {
+                cena.luz.presente = true;
+                if (luz.contains("color") && luz["color"].is_array() &&
+                    luz["color"].size() >= 3) {
+                    cena.luz.cor = Color{luz["color"][0].get<float>(),
+                                         luz["color"][1].get<float>(),
+                                         luz["color"][2].get<float>(), 1.0f};
+                }
+                cena.luz.intensidade = luz.value("intensity", 1.0f);
+                if (luz.contains("direction") && luz["direction"].is_array() &&
+                    luz["direction"].size() >= 3) {
+                    const Vec3 d(luz["direction"][0].get<float>(),
+                                 luz["direction"][1].get<float>(),
+                                 luz["direction"][2].get<float>());
+                    if (glm::length(d) > 1e-6f) cena.luz.direcao = glm::normalize(d);
                 } else {
-                    std::memcpy(&idx, q, sizeof(idx));
+                    cena.avisos += "luz sem 'direction': usei a direcao padrao; ";
                 }
-                (void)0;
-                (*out_u)[i] = idx;
+            } else {
+                cena.avisos += "luz do tipo '" + tipo + "' ignorada (so directional); ";
             }
         }
-        return true;
-    };
-
-    std::vector<float> pos, nor;
-    std::vector<std::uint32_t> idx;
-    std::string erro;
-    if (!ler_accessor(doc["accessors"][attrs["POSITION"].get<int>()], 3, 5126, &pos, nullptr,
-                      erro)) {
-        r.erro = falha("POSITION: " + erro);
-        return r;
-    }
-    if (tem_normal) {
-        if (!ler_accessor(doc["accessors"][attrs["NORMAL"].get<int>()], 3, 5126, &nor, nullptr,
-                          erro)) {
-            r.erro = falha("NORMAL: " + erro);
-            return r;
-        }
-    }
-    const int acc_idx = prim["indices"].get<int>();
-    if (acc_idx < 0 || static_cast<std::size_t>(acc_idx) >= doc["accessors"].size()) {
-        r.erro = falha("accessor de indices invalido");
-        return r;
-    }
-    const int comp_idx = doc["accessors"][acc_idx].value("componentType", 0);
-    if (comp_idx != 5121 && comp_idx != 5123 && comp_idx != 5125) {
-        r.erro = falha("indices componentType " + std::to_string(comp_idx) +
-                       " (aceito 5121/5123/5125)");
-        return r;
-    }
-    if (!ler_accessor(doc["accessors"][acc_idx], 1, comp_idx, nullptr, &idx, erro)) {
-        r.erro = falha("indices: " + erro);
-        return r;
     }
 
-    if (tem_normal && pos.size() / 3 != nor.size() / 3) {
-        r.erro = falha("POSITION e NORMAL com contagens diferentes");
-        return r;
-    }
-    if (idx.size() % 3 != 0) {
-        r.erro = falha("indices nao formam triangulos (" + std::to_string(idx.size()) + ")");
-        return r;
-    }
+    if (!cena.camera.presente) cena.avisos += "arquivo sem camera: mantida a do editor; ";
+    if (!cena.luz.presente) cena.avisos += "arquivo sem luz direcional: mantida a padrao";
+    while (!cena.avisos.empty() && cena.avisos.back() == ' ') cena.avisos.pop_back();
 
-    const std::size_t n = pos.size() / 3;
-    std::string normal_gerada;
-    if (!tem_normal) {
-        // Sem NORMAL no arquivo: acumula a normal de cada triângulo por vértice e
-        // normaliza no fim. É normal suave (vértice compartilhado soma as faces).
-        nor.assign(pos.size(), 0.0f);
-        for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
-            const std::uint32_t a = idx[t], b = idx[t + 1], c = idx[t + 2];
-            if (a >= n || b >= n || c >= n) continue;
-            const Vec3 pa(pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]);
-            const Vec3 pb(pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]);
-            const Vec3 pc(pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]);
-            const Vec3 nf = glm::cross(pb - pa, pc - pa);
-            for (const std::uint32_t v : {a, b, c}) {
-                nor[v * 3 + 0] += nf.x;
-                nor[v * 3 + 1] += nf.y;
-                nor[v * 3 + 2] += nf.z;
-            }
-        }
-        for (std::size_t v = 0; v < n; ++v) {
-            const Vec3 soma(nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]);
-            const float len = glm::length(soma);
-            const Vec3 unit = len > 1e-6f ? soma / len : Vec3(0.0f, 1.0f, 0.0f);
-            nor[v * 3 + 0] = unit.x;
-            nor[v * 3 + 1] = unit.y;
-            nor[v * 3 + 2] = unit.z;
-        }
-        normal_gerada = "normal suave gerada (arquivo sem NORMAL)";
-    }
-    r.mesh.vertices.resize(n * kMeshFloatsPerVertex);
-    for (std::size_t i = 0; i < n; ++i) {
-        r.mesh.vertices[i * kMeshFloatsPerVertex + 0] = pos[i * 3 + 0];
-        r.mesh.vertices[i * kMeshFloatsPerVertex + 1] = pos[i * 3 + 1];
-        r.mesh.vertices[i * kMeshFloatsPerVertex + 2] = pos[i * 3 + 2];
-        r.mesh.vertices[i * kMeshFloatsPerVertex + 3] = nor[i * 3 + 0];
-        r.mesh.vertices[i * kMeshFloatsPerVertex + 4] = nor[i * 3 + 1];
-        r.mesh.vertices[i * kMeshFloatsPerVertex + 5] = nor[i * 3 + 2];
-    }
-    r.mesh.indices = std::move(idx);
-    if (!r.mesh.valido()) {
-        r.erro = falha("mesh resultante invalido (indice fora do intervalo)");
+    ENG_INFO("gltf", "%s: %zu meshes, %d primitivas, %zu vertices, %zu nos, camera %s, luz %s%s",
+             path.c_str(), cena.meshes.size(), cena.primitivas_total, cena.vertices_total(),
+             cena.nos.size(), cena.camera.presente ? "sim" : "nao",
+             cena.luz.presente ? "sim" : "nao",
+             cena.avisos.empty() ? "" : (", " + cena.avisos).c_str());
+    cena.ok = true;
+    return cena;
+}
+
+GltfResult load_gltf_mesh(const std::string& path) {
+    GltfResult r;
+    const GltfCena cena = load_gltf(path);
+    r.erro = cena.erro;
+    r.avisos = cena.avisos;
+    r.primitivas_ignoradas = cena.primitivas_ignoradas;
+    if (!cena.ok) return r;
+    if (cena.meshes.empty() || cena.meshes[0].primitivas.empty()) {
+        r.erro = "cena sem primitivas desenhaveis";
         return r;
     }
-    if (!normal_gerada.empty()) {
-        r.avisos = normal_gerada;
-    }
-    if (r.primitivas_ignoradas > 0) {
-        r.avisos = std::to_string(r.primitivas_ignoradas) + " primitiva(s) extra ignorada(s)";
-    }
-    if (doc.contains("materials") || doc.contains("textures") || doc.contains("images")) {
-        if (!r.avisos.empty()) r.avisos += "; ";
-        r.avisos += "material/textura ignorados (desenha com cor unica)";
-    }
-    ENG_INFO("gltf", "%s: %zu vertices, %zu indices%s%s", path.c_str(), r.mesh.vertex_count(),
-             r.mesh.indices.size(), r.nome.empty() ? "" : (", nome " + r.nome).c_str(),
-             r.avisos.empty() ? "" : (", " + r.avisos).c_str());
+    r.nome = cena.meshes[0].nome;
+    r.mesh = cena.meshes[0].primitivas[0].mesh;
     r.ok = true;
     return r;
 }

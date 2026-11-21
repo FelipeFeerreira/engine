@@ -65,6 +65,10 @@ public:
     virtual void draw_mesh_instanced(std::uint32_t mesh, const MeshInstance* dados, std::size_t n) {
         (void)mesh; (void)dados; (void)n;
     }
+    // Luz principal: direção em que ela viaja e cor (o que o glTF diz, se disser).
+    virtual void set_light(const Vec3& direcao, const Color& cor) {
+        (void)direcao; (void)cor;
+    }
     // Intensidade da segunda luz direcional (0 = desligada). Padrão do renderer: 0,35.
     virtual void set_second_light(float intensidade) { (void)intensidade; }
     // Espera a GPU terminar (usado só pela medição de tempo, não pelo jogo).

@@ -314,26 +314,50 @@ int run_editor(const EditorOptions& opts) {
     if (!do_png) atlas = make_demo_atlas(4, 4, 32);
     renderer->create_texture(atlas.width, atlas.height, atlas.rgba.data());
 
+    float editor_camera_fov = 60.0f;
+    float editor_camera_aspecto = 0.0f;
     // Meshes do modo 3D (M4 parte 1): cubo com normal por face e plano do chão.
     const std::uint32_t mesh_cubo = renderer->create_mesh(make_cube_mesh(0.5f));
     const std::uint32_t mesh_plano = renderer->create_mesh(make_plane_mesh(4.0f, 0.0f));
 
-    // Modelo de glTF (M4 parte 2): carrega e sobe; se falhar, avisa e usa só o cubo.
-    const GltfResult modelo = load_gltf_mesh("assets/models/cubo.gltf");
+    // Modelo de glTF (M4 parte 3): TODOS os meshes e primitivas, com a cor do arquivo,
+    // a câmera (perspectiva) e a luz direcional quando o arquivo trouxer.
+    const GltfCena cena_gltf = load_gltf("assets/models/dois-meshes.gltf");
+    std::vector<Editor::ModeloParte> partes;
     std::uint32_t mesh_modelo = 0;
-    if (modelo.ok) {
-        mesh_modelo = renderer->create_mesh(modelo.mesh);
-        ENG_INFO("editor", "glTF carregado: %s (%zu vertices, %zu indices)%s%s",
-                 modelo.nome.c_str(), modelo.mesh.vertex_count(), modelo.mesh.indices.size(),
-                 modelo.avisos.empty() ? "" : " | ", modelo.avisos.c_str());
+    if (cena_gltf.ok) {
+        for (const auto& no : cena_gltf.nos) {
+            for (const auto& prim : cena_gltf.meshes[no.mesh].primitivas) {
+                const std::uint32_t id = renderer->create_mesh(prim.mesh);
+                if (id == 0) continue;
+                if (mesh_modelo == 0) mesh_modelo = id;
+                partes.push_back(Editor::ModeloParte{id, prim.cor, no.translacao});
+            }
+        }
+        if (cena_gltf.camera.presente) {
+            editor_camera_fov = cena_gltf.camera.yfov_deg;
+            editor_camera_aspecto = cena_gltf.camera.aspecto;
+        }
+        if (cena_gltf.luz.presente) {
+            renderer->set_light(cena_gltf.luz.direcao, cena_gltf.luz.cor);
+            ENG_INFO("editor", "luz do arquivo: cor %.2f/%.2f/%.2f, direcao %.2f/%.2f/%.2f, "
+                     "intensidade %.2f", cena_gltf.luz.cor.r, cena_gltf.luz.cor.g,
+                     cena_gltf.luz.cor.b, cena_gltf.luz.direcao.x, cena_gltf.luz.direcao.y,
+                     cena_gltf.luz.direcao.z, cena_gltf.luz.intensidade);
+        }
+        ENG_INFO("editor", "glTF: %zu meshes, %d primitivas, %zu vertices, %zu partes | camera %s%s",
+                 cena_gltf.meshes.size(), cena_gltf.primitivas_total, cena_gltf.vertices_total(),
+                 partes.size(), cena_gltf.camera.presente ? "do arquivo (fov)" : "padrao",
+                 cena_gltf.avisos.empty() ? "" : (", " + cena_gltf.avisos).c_str());
     } else {
-        ENG_WARN("editor", "glTF nao carregou: %s", modelo.erro.c_str());
+        ENG_WARN("editor", "glTF nao carregou: %s", cena_gltf.erro.c_str());
     }
 
     Editor editor;
     editor.set_atlas(atlas);
     editor.set_meshes(mesh_cubo, mesh_plano);
-    editor.set_modelo(mesh_modelo);
+    editor.set_modelo(partes);
+    editor.set_camera_arquivo(cena_gltf.camera.presente, editor_camera_fov, editor_camera_aspecto);
     editor.load_or_default(opts.scene_path);
     FileWatcher asset_watch;
     asset_watch.set_path("assets/atlas.png");
