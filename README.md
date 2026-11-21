@@ -4,16 +4,19 @@ Engine de jogo própria em C++20. Escopo em `30-Projetos/jogos/plano-engine-prop
 
 ## Estado em 20/11/2026
 
-Roda **sem tela** neste PC: loop de passo fixo com teto, log, assert/crash handler com backtrace, arena allocator e profiler em CSV. Janela (SDL3), OpenGL e glm estão **bloqueados**: esta máquina não tem `cmake`, `ninja` nem headers de SDL3/GL/glm (medido em 20/11).
+Roda **com janela** neste PC: SDL3 + OpenGL 4.6 Core (Mesa 26.0.8, Intel UHD 630), loop de passo fixo com teto, log, assert/crash handler com backtrace, arena, input por ação, profiler em CSV e glm vendorizado.
 
 ## Compilar e testar (Linux, sem cmake)
 
 ```sh
-make            # build/engine e build/engine_tests
-make test       # 38 checagens do núcleo
-make run        # 600 frames headless -> logs/frame.csv e logs/engine.log
-./build/engine crash   # prova o handler de crash: logs/crash.log com backtrace
+make                     # build/engine e build/engine_tests
+make test                # 38 checagens do núcleo
+make run                 # 600 frames headless -> logs/frame.csv e logs/engine.log
+./build/engine window 300   # janela real (ESC fecha), com CSV de frame
+./build/engine crash     # prova o handler de crash: logs/crash.log com backtrace
 ```
+
+Dependências de SDL3/GL foram extraídas de `.deb` em `~/opt/engine-deps` (sem root, aprovado em 21/11). Desfazer: `rm -rf ~/opt/engine-deps`. O `Makefile` detecta esse prefixo sozinho.
 
 ## Build oficial (quando a toolchain existir)
 
@@ -27,7 +30,9 @@ Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificá
 
 | Medida | Valor |
 |---|---|
-| Frame vazio (min/avg/max) | **0,14 µs / 0,14 µs / 0,23 µs** (600 frames) |
+| Frame vazio headless (min/avg/max) | **0,21 µs / 0,21 µs / 0,32 µs** (600 frames) |
+| Frame com janela e vsync (min/avg/max) | **5,1 ms / 17,7 ms / 78,1 ms** (60 frames, 1280×720, GL 4.6 Core) |
+| Pixel lido do framebuffer | `20,23,31,255` em (10,10) = cor de clear `0.08,0.09,0.12` |
 | 6.000 frames | 6.000 ticks, **0 passos descartados**, max 5,46 µs |
 | Teto do loop (3 s de trava, teto 5) | 5 passos executados, 175 descartados, sem espiral (teste `test_loop_cap`) |
 | Arena | 100 mil alocações de 32 B em 8 MB, OOM devolve `nullptr` |
@@ -44,4 +49,4 @@ Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificá
 
 ## Pendências do M1
 
-Falta só a **janela** (item 3): precisa de headers SDL3 — 6 pacotes neste PC (pergunta 80) ou o PC Windows. O CI já está escrito em `.github/workflows/ci.yml` e roda quando o repo existir no GitHub.
+Falta só o **cmake** (fecha o item 1 com o build oficial) e o **CI no GitHub** (item 9, arquivo pronto).

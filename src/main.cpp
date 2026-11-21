@@ -23,10 +23,13 @@ void tick(World& w, eng::Arena& frame_arena) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    int frames_alvo = 600;
-    if (argc > 1) frames_alvo = std::atoi(argv[1]);
+    // modos: (vazio) headless N frames | "crash" prova do handler | "window [frames]" janela real
+    const bool modo_janela = (argc > 1 && std::strcmp(argv[1], "window") == 0);
     const bool provar_crash = (argc > 1 && std::strcmp(argv[1], "crash") == 0);
-    if (frames_alvo <= 0) frames_alvo = 600;
+    int frames_alvo = 600;
+    const int arg_frames = modo_janela ? 2 : 1;
+    if (argc > arg_frames) frames_alvo = std::atoi(argv[arg_frames]);
+    if (frames_alvo <= 0) frames_alvo = modo_janela ? 180 : 600;
 
     eng::install_crash_handler("logs/crash.log");
     if (provar_crash) {
@@ -45,7 +48,12 @@ int main(int argc, char** argv) {
     eng::InputState input{};
     World world;
 
-    eng::IPlatform* platform = eng::create_headless_platform(frames_alvo);
+    eng::IPlatform* platform = modo_janela ? eng::create_sdl3_platform()
+                                           : eng::create_headless_platform(frames_alvo);
+    if (!platform) {
+        ENG_ERROR("main", "modo janela pedido, mas o binario foi compilado sem SDL3");
+        return 2;
+    }
     ENG_INFO("main", "plataforma: %s | %d frames alvo | tick %.4f s",
              platform->name(), frames_alvo, loop.tick_seconds());
     if (!platform->init("engine", 1280, 720)) {
@@ -53,13 +61,16 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const double dt_simulado = 1.0 / 60.0;  // tempo sintético: o smoke roda em segundos
+    // headless usa tempo sintético (roda em segundos); janela usa o relógio real
+    const double dt_simulado = 1.0 / 60.0;
     long long ticks = 0;
     int frames = 0;
+    double ultimo_frame_ms = eng::now_ms();
+    double dt_real = 1.0 / 60.0;
     for (; frames < frames_alvo && !input.quit; ++frames) {
         profiler.begin_frame();
 
-        const eng::StepPlan plan = loop.advance(dt_simulado);
+        const eng::StepPlan plan = loop.advance(modo_janela ? dt_real : dt_simulado);
         const double t0 = eng::now_ms();
         for (int i = 0; i < plan.steps; ++i) {
             tick(world, frame_arena);
@@ -78,6 +89,11 @@ int main(int argc, char** argv) {
         frame_arena.reset();
 
         profiler.end_frame();
+        if (modo_janela) {
+            const double agora = eng::now_ms();
+            dt_real = (agora - ultimo_frame_ms) / 1000.0;
+            ultimo_frame_ms = agora;
+        }
     }
 
     platform->shutdown();

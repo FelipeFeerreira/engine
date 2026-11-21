@@ -5,10 +5,22 @@ CXXFLAGS ?= -std=c++20 -O2 -g -Wall -Wextra -Wpedantic
 CPPFLAGS += -Isrc -Ithird_party/glm
 LDFLAGS  +=
 
+# Dependencias extraidas sem root em ~/opt/engine-deps (aprovado pelo Felipe em 21/11):
+# libsdl3-dev, libsdl3-0 e libgl-dev. Nao altera o sistema.
+DEPS ?= $(HOME)/opt/engine-deps
+ifneq ($(wildcard $(DEPS)/usr/include/SDL3/SDL.h),)
+CPPFLAGS += -I$(DEPS)/usr/include
+LDFLAGS  += -L$(DEPS)/usr/lib/x86_64-linux-gnu -Wl,-rpath,$(DEPS)/usr/lib/x86_64-linux-gnu
+SDL3_LOCAL := 1
+endif
+
 SDL3_CFLAGS := $(shell pkg-config --cflags sdl3 2>/dev/null)
-ifneq ($(strip $(SDL3_CFLAGS)),)
+ifeq ($(SDL3_LOCAL),1)
+CPPFLAGS += -DENGINE_HAVE_SDL3
+LDFLAGS  += -lSDL3 -l:libGL.so.1  # libGL.so do pacote extraido aponta para o runtime do sistema
+else ifneq ($(strip $(SDL3_CFLAGS)),)
 CPPFLAGS += -DENGINE_HAVE_SDL3 $(SDL3_CFLAGS)
-LDFLAGS  += $(shell pkg-config --libs sdl3 2>/dev/null)
+LDFLAGS  += $(shell pkg-config --libs sdl3 2>/dev/null) -l:libGL.so.1
 endif
 
 CORE_SRC := $(wildcard src/core/*.cpp) $(wildcard src/platform/*.cpp)
