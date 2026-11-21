@@ -17,6 +17,7 @@
 #include "editor/probe.h"
 #include <cstdio>
 #include "demo/demo.h"
+#include "render/font.h"
 #include "editor/undo.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
@@ -1490,6 +1491,38 @@ void test_demo_mundo() {
     CHECK(passos < 20000);
 }
 
+// ---- M6 parte 2: fonte de bitmap do HUD ---------------------------------------
+
+void test_fonte() {
+    using namespace eng;
+    const Fonte f = make_fonte();
+    CHECK(f.atlas.width == kFonteColunas * kFonteCelulaW);
+    CHECK(f.atlas.height > 0);
+    CHECK(f.chars.size() >= 40);
+    CHECK(f.chars.size() == f.uvs.size());
+    // tem glifo para o que o HUD escreve
+    CHECK(f.indice_de('0') >= 0);
+    CHECK(f.indice_de('6') >= 0);
+    CHECK(f.indice_de('/') >= 0);
+    CHECK(f.indice_de(':') >= 0);
+    CHECK(f.indice_de('.') >= 0);
+    CHECK(f.indice_de('A') >= 0);
+    CHECK(f.indice_de('Z') >= 0);
+    CHECK(f.indice_de(' ') >= 0);
+    CHECK(f.indice_de('a') == f.indice_de('A'));  // minúscula usa a maiúscula
+    CHECK(f.indice_de('~') == -1);                // o que não existe não inventa glifo
+    // o atlas tem pixel aceso (o glifo foi mesmo desenhado na textura)
+    long long acesos = 0;
+    for (std::size_t i = 3; i < f.atlas.rgba.size(); i += 4) {
+        if (f.atlas.rgba[i] > 128) ++acesos;
+    }
+    CHECK(acesos > 100);
+    // UV dentro de [0,1] e largura proporcional ao tamanho do texto
+    const UvRect uv = f.uvs[static_cast<std::size_t>(f.indice_de('A'))];
+    CHECK(uv.u0 >= 0.0f && uv.u1 <= 1.0f && uv.v0 >= 0.0f && uv.v1 <= 1.0f);
+    CHECK(f.largura("COLETADOS 0/6", 26.0f) > f.largura("COLETADOS 6", 26.0f));
+}
+
 }  // namespace
 
 int main() {
@@ -1531,6 +1564,7 @@ int main() {
     test_gltf_hierarquia();
     test_gltf_textura();
     test_demo_mundo();
+    test_fonte();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

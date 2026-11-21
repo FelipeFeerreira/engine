@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS
      src/core/*.cpp src/platform/*.cpp src/render/*.cpp src/game/*.cpp src/scene/*.cpp
      src/editor/editor.cpp src/editor/undo.cpp src/editor/probe.cpp src/render/mesh.cpp
-     src/render/gltf.cpp src/demo/demo.cpp)
+     src/render/gltf.cpp src/render/font.cpp src/demo/demo.cpp)
 
 # ImGui (docking) vendorizado: só entra no binário com janela.
 set(IMGUI_DIR third_party/imgui)

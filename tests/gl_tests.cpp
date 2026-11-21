@@ -15,6 +15,7 @@
 #include "render/atlas.h"
 #include "render/camera2d.h"
 #include "render/camera3d.h"
+#include "render/font.h"
 #include "render/gltf.h"
 #include "render/image.h"
 #include "render/mesh.h"
@@ -614,6 +615,64 @@ void test_m5_hierarquia_e_textura(eng::IRenderer& r) {
     CHECK(q[0][0] != q[1][0] || q[0][1] != q[1][1] || q[0][2] != q[1][2]);
 }
 
+
+// M6 parte 2: prova por pixel do HUD — "0/6" e "6/6" têm contagem diferente, e nada
+// desenhado dá zero (a sonda não conta o fundo).
+void test_hud_pixels(eng::IRenderer& r) {
+    const eng::Fonte f = eng::make_fonte();
+    const eng::TextureId tex = r.create_texture(f.atlas.width, f.atlas.height, f.atlas.rgba.data());
+    CHECK(tex != 0);
+    const int W = 320, H = 180;
+
+    const auto render = [&](const char* texto) -> long long {
+        CHECK(r.begin_target(W, H));
+        r.begin_frame();
+        r.clear(eng::kGameClearColor);
+        eng::Camera2D tela(static_cast<float>(W), static_cast<float>(H));
+        r.set_camera(tela);
+        if (texto) {
+            eng::draw_texto(r, f, texto, eng::Vec2(-60.0f, 40.0f), 40.0f,
+                            eng::Color{1.0f, 1.0f, 1.0f, 1.0f}, tex);
+        }
+        r.end_frame();
+        const eng::ProbeResult pr = eng::medir_caixa(r, 0, 0, W, H);
+        r.end_target();
+        return pr.sprites;
+    };
+
+    const long long vazio = render(nullptr);
+    const long long zero = render("0/6");
+    const long long seis = render("6/6");
+    const long long titulo = render("COLETE OS CUBOS");
+    const long long fim = render("COLETOU 6 DE 6 EM 8.0 S");
+
+    CHECK(vazio == 0);        // sem texto, nada de pixel: a sonda não mente
+    CHECK(zero > 0);          // "0/6" desenha
+    CHECK(seis > 0);          // "6/6" desenha
+    CHECK(zero != seis);      // e o conteúdo MUDA entre os dois valores
+    CHECK(titulo > zero);     // título tem mais pixels que 3 caracteres
+    CHECK(fim > zero);        // a tela de fim também desenha (2430 px medidos)
+    std::printf("  HUD por pixel: vazio %lld | 0/6 %lld | 6/6 %lld | titulo %lld | fim %lld\n",
+                vazio, zero, seis, titulo, fim);
+
+    // e o HUD custa 1 chamada de desenho (a passada 2D é um batch só)
+    CHECK(r.begin_target(W, H));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    eng::Camera2D tela(static_cast<float>(W), static_cast<float>(H));
+    r.set_camera(tela);
+    eng::draw_texto(r, f, "COLETADOS 6/6", eng::Vec2(-100.0f, 60.0f), 26.0f,
+                    eng::Color{1.0f, 1.0f, 1.0f, 1.0f}, tex);
+    eng::draw_texto(r, f, "TEMPO 8.3 S", eng::Vec2(-100.0f, 20.0f), 26.0f,
+                    eng::Color{1.0f, 1.0f, 1.0f, 1.0f}, tex);
+    r.end_frame();
+    r.end_target();
+    CHECK(r.stats().draw_calls == 1);  // duas linhas de texto = 1 chamada
+    CHECK(static_cast<int>(r.stats().sprites) > 20);
+    std::printf("  HUD: %d chamada(s) para 2 linhas, %zu sprites\n", r.stats().draw_calls,
+                r.stats().sprites);
+}
+
 }  // namespace
 
 int main() {
@@ -657,6 +716,7 @@ int main() {
     test_instancing_material_transparencia(*r);
     test_gltf_dois_meshes_na_imagem(*r);
     test_m5_hierarquia_e_textura(*r);
+    test_hud_pixels(*r);
 
     r->shutdown();
     delete r;

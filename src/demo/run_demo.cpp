@@ -9,6 +9,7 @@
 #include "core/profiler.h"
 #include "render/IRenderer.h"
 #include "render/camera3d.h"
+#include "render/font.h"
 #include "render/gltf.h"
 #include "render/image.h"
 #include "render/mesh.h"
@@ -96,11 +97,24 @@ int run_demo(const DemoOptions& opts) {
         }
     }
 
+    // Fonte embutida: atlas 48x48 gerado em memória e subido uma vez.
+    const Fonte fonte = make_fonte();
+    const TextureId tex_fonte =
+        r->create_texture(fonte.atlas.width, fonte.atlas.height, fonte.atlas.rgba.data());
+    ENG_INFO("demo", "fonte 5x7: atlas %dx%d, %zu glifos, textura %u", fonte.atlas.width,
+             fonte.atlas.height, fonte.chars.size(), tex_fonte);
+
+    enum class Estado { Intro, Jogando, Fim };
+    Estado estado = opts.windowed ? Estado::Intro : Estado::Jogando;
+    double tempo_jogo = 0.0;
+
     Camera3D cam;
     const float aspecto = static_cast<float>(opts.width) / static_cast<float>(opts.height);
     cam.set_perspective(55.0f, aspecto, 0.1f, 200.0f);
     Vec3 alvo_camera(0.0f, 0.0f, 0.0f);  // suavizado: a câmera persegue sem tremer
 
+    double ms_hud = 0.0;
+    long long n_hud = 0;
     std::FILE* csv = std::fopen("logs/frame.csv", "w");
     Profiler profiler(csv);
     ENG_INFO("demo", "cena: %zu caixas, %d itens | %dx%d | %s | glFinish %s", mundo.caixas().size(),
@@ -123,6 +137,18 @@ int run_demo(const DemoOptions& opts) {
         float ex = 0.0f, ez = 0.0f;
         if (opts.windowed) {
             const bool* k = SDL_GetKeyboardState(nullptr);
+            if (k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_KP_ENTER] || k[SDL_SCANCODE_SPACE]) {
+                if (estado == Estado::Intro) {
+                    estado = Estado::Jogando;
+                } else if (estado == Estado::Fim) {
+                    // Reinício de verdade: mundo reconstruído e tempo zerado.
+                    mundo.reset(6);
+                    tempo_jogo = 0.0;
+                    alvo_camera = Vec3(0.0f, 0.0f, 0.0f);
+                    estado = Estado::Jogando;
+                    ENG_INFO("demo", "reinicio: mundo reconstruido");
+                }
+            }
             ex = ((k[SDL_SCANCODE_D] || k[SDL_SCANCODE_RIGHT]) ? 1.0f : 0.0f) -
                  ((k[SDL_SCANCODE_A] || k[SDL_SCANCODE_LEFT]) ? 1.0f : 0.0f);
             ez = ((k[SDL_SCANCODE_S] || k[SDL_SCANCODE_DOWN]) ? 1.0f : 0.0f) -
@@ -133,8 +159,11 @@ int run_demo(const DemoOptions& opts) {
 
         const double t0 = now_ms();
         profiler.begin_frame();
-        mundo.tick(dt, ex, ez);
-        ++ticks;
+        if (estado == Estado::Jogando) {
+            mundo.tick(dt, ex, ez);
+            tempo_jogo += dt;
+            ++ticks;
+        }
 
         // Câmera persegue o jogador com amortecimento (sem tremida).
         const Vec3 p = mundo.jogador();
@@ -186,7 +215,46 @@ int run_demo(const DemoOptions& opts) {
         }
         if (!itens.empty()) r->draw_mesh_instanced(mesh_item, itens.data(), itens.size());
         r->end_3d();
+        const double m3d = now_ms();
+
+        // ---- HUD em tela: mesma passada 2D (sprites) do resto da engine ----
+        Camera2D tela(static_cast<float>(opts.width), static_cast<float>(opts.height));
+        r->set_camera(tela);
+        const float topo = static_cast<float>(opts.height) * 0.5f - 28.0f;
+        const float esq = -static_cast<float>(opts.width) * 0.5f + 24.0f;
+        const Color branco{0.95f, 0.97f, 1.0f, 1.0f};
+        const Color amarelo{1.0f, 0.85f, 0.35f, 1.0f};
+        char linha[128];
+        if (estado == Estado::Jogando) {
+            std::snprintf(linha, sizeof linha, "COLETADOS %d/%d", mundo.coletados(), mundo.total());
+            draw_texto(*r, fonte, linha, Vec2(esq, topo), 26.0f, branco, tex_fonte);
+            std::snprintf(linha, sizeof linha, "TEMPO %.1f S", tempo_jogo);
+            draw_texto(*r, fonte, linha, Vec2(esq, topo - 34.0f), 26.0f, branco, tex_fonte);
+            draw_texto(*r, fonte, "WASD MOVER   ESC SAIR", Vec2(esq, topo - 68.0f), 18.0f,
+                       Color{0.70f, 0.75f, 0.82f, 1.0f}, tex_fonte);
+        } else if (estado == Estado::Intro) {
+            const char* titulo = "COLETE OS CUBOS";
+            const float larg = fonte.largura(titulo, 44.0f);
+            draw_texto(*r, fonte, titulo, Vec2(-larg * 0.5f, 60.0f), 44.0f, amarelo, tex_fonte);
+            const char* dica = "PRESSIONE ENTER";
+            draw_texto(*r, fonte, dica, Vec2(-fonte.largura(dica, 24.0f) * 0.5f, 0.0f), 24.0f,
+                       branco, tex_fonte);
+            draw_texto(*r, fonte, "WASD MOVER   ESC SAIR", Vec2(-fonte.largura("WASD MOVER   ESC SAIR", 16.0f) * 0.5f, -60.0f),
+                       16.0f, Color{0.70f, 0.75f, 0.82f, 1.0f}, tex_fonte);
+        } else {
+            std::snprintf(linha, sizeof linha, "COLETOU %d DE %d EM %.1f S", mundo.coletados(),
+                          mundo.total(), tempo_jogo);
+            draw_texto(*r, fonte, linha,
+                       Vec2(-fonte.largura(linha, 30.0f) * 0.5f, 40.0f), 30.0f, amarelo,
+                       tex_fonte);
+            const char* dica = "ENTER PARA JOGAR DE NOVO";
+            draw_texto(*r, fonte, dica,
+                       Vec2(-fonte.largura(dica, 20.0f) * 0.5f, -20.0f), 20.0f, branco,
+                       tex_fonte);
+        }
         const double m1 = now_ms();
+        ms_hud += m1 - m3d;
+        n_hud++;
         profiler.set_render_ms(m1 - m0);
         r->end_frame();
         if (opts.finish) r->finish();
@@ -200,7 +268,13 @@ int run_demo(const DemoOptions& opts) {
         profiler.end_frame();
         ++frames;
 
-        if (mundo.terminou()) rodando = false;
+        if (estado == Estado::Jogando && mundo.terminou()) {
+            if (opts.windowed) {
+                estado = Estado::Fim;  // mostra o resultado e espera Enter
+            } else {
+                rodando = false;       // headless: imprime e sai, como antes
+            }
+        }
         if (!opts.windowed && ticks >= teto) rodando = false;
         (void)t0;
     }
@@ -208,9 +282,11 @@ int run_demo(const DemoOptions& opts) {
     const double avg = profiler.avg_frame_ms();
     std::printf(
         "demo: coletei %d de %d | restantes %d | %lld ticks | %d frames | %d chamadas/frame | "
-        "mundo %.3f ms | frame min/avg/max %.3f/%.3f/%.3f ms | %.1f fps (%s, glFinish %s)\n",
+        "mundo %.3f ms | HUD %.3f ms | frame min/avg/max %.3f/%.3f/%.3f ms | %.1f fps (%s, "
+        "glFinish %s)\n",
         mundo.coletados(), mundo.total(), mundo.restantes(), ticks, frames,
-        r->stats().draw_calls, profiler.frames() ? avg : 0.0, profiler.min_frame_ms(), avg,
+        r->stats().draw_calls, profiler.frames() ? avg : 0.0,
+        n_hud ? ms_hud / static_cast<double>(n_hud) : 0.0, profiler.min_frame_ms(), avg,
         profiler.max_frame_ms(), avg > 0.0 ? 1000.0 / avg : 0.0,
         opts.windowed ? "janela" : "offscreen", opts.finish ? "sim" : "nao");
     ENG_INFO("demo", "fim: %d/%d coletados, %lld ticks, %d frames, %.3f ms/frame",
