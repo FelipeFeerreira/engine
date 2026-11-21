@@ -9,7 +9,28 @@
 
 namespace eng {
 
-void Editor::set_atlas(const AtlasImage& atlas) {
+void FileWatcher::sync() {
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(path_, ec);
+    mtime_ = ec ? std::filesystem::file_time_type{} : t;
+}
+
+bool FileWatcher::mudou() {
+    if (path_.empty()) return false;
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(path_, ec);
+    if (ec) return false;
+    if (mtime_ == std::filesystem::file_time_type{}) {
+        mtime_ = t;
+        return false;
+    }
+    if (t == mtime_) return false;
+    mtime_ = t;
+    return true;
+}
+
+void Editor::set_atlas(const AtlasImage& atlas, TextureId textura) {
+    atlas_texture_ = textura;
     atlas_ = atlas;
     for (int i = 0; i < 16 && i < atlas.tile_count(); ++i) uv_[i] = uv_for_tile(atlas, i);
 }
@@ -127,6 +148,8 @@ EntityId Editor::create_entity(const char* base_name) {
     sp->layer = 1;
     sp->color = Color{1.0f, 1.0f, 1.0f, 1.0f};
     selected_ = id;
+    selecao_.clear();
+    selecao_.push_back(id);
     dirty_ = true;
     commit_undo();
     status_ = "entidade criada: " + nome;
@@ -138,6 +161,7 @@ bool Editor::delete_selected() {
     const std::string nome = scene_.name(selected_);
     if (!scene_.destroy(selected_)) return false;
     selected_ = kNoEntity;
+    selecao_.clear();
     dirty_ = true;
     commit_undo();
     status_ = "entidade apagada: " + nome;
@@ -145,6 +169,8 @@ bool Editor::delete_selected() {
 }
 
 void Editor::start_play() {
+    // Fotografa a cena: se o play mexer em algo, o stop devolve o estado de antes.
+    play_snapshot_ = scene_to_json(scene_);
     pong_ = PongWorld{};
     pong_.start_play();
     playing_ = true;
@@ -159,6 +185,20 @@ void Editor::stop_play() {
     camera_.set_position(scene_.camera().pos);
     status_ = "play parado: placar " + std::to_string(pong_.score_player()) + " x " +
               std::to_string(pong_.score_ai());
+    // Stop devolve a cena ao estado anterior ao play (só recarrega se algo mudou).
+    if (!play_snapshot_.empty() && scene_to_json(scene_) != play_snapshot_) {
+        Scene restaurada;
+        if (scene_from_json(restaurada, play_snapshot_)) {
+            scene_ = restaurada;
+            if (!scene_.alive(selected_)) selected_ = kNoEntity;
+            selecao_.clear();
+            dirty_ = false;
+            commit_undo();
+            status_ += " | cena restaurada";
+            ENG_INFO("editor", "stop: cena restaurada ao estado de antes do play");
+        }
+    }
+    play_snapshot_.clear();
     ENG_INFO("editor", "play parado: placar %d x %d, %lld ticks", pong_.score_player(),
              pong_.score_ai(), pong_.ticks());
 }
@@ -186,6 +226,51 @@ bool painel_para_mundo(int bx, int by, int bw, int bh, int alvo_w, int alvo_h, i
     const float fy = v * static_cast<float>(alvo_h);
     out = cam.screen_to_world(Vec2(fx, static_cast<float>(alvo_h) - fy));
     return true;
+}
+
+void Editor::select(EntityId id) {
+    selected_ = id;
+    selecao_.clear();
+    if (id != kNoEntity && scene_.alive(id)) selecao_.push_back(id);
+}
+
+void Editor::toggle_select(EntityId id) {
+    if (id == kNoEntity || !scene_.alive(id)) return;
+    for (auto it = selecao_.begin(); it != selecao_.end(); ++it) {
+        if (*it == id) {
+            selecao_.erase(it);
+            if (selected_ == id) selected_ = selecao_.empty() ? kNoEntity : selecao_.back();
+            return;
+        }
+    }
+    selecao_.push_back(id);
+    selected_ = id;
+}
+
+bool Editor::is_selected(EntityId id) const {
+    for (const EntityId s : selecao_) {
+        if (s == id) return true;
+    }
+    return false;
+}
+
+std::size_t Editor::delete_selecionadas() {
+    if (selecao_.empty()) {
+        if (selected_ == kNoEntity) return 0;
+        return delete_selected() ? 1 : 0;
+    }
+    std::size_t n = 0;
+    for (const EntityId id : selecao_) {
+        if (scene_.destroy(id)) ++n;
+    }
+    selecao_.clear();
+    selected_ = kNoEntity;
+    if (n > 0) {
+        dirty_ = true;
+        commit_undo();
+        status_ = std::to_string(n) + " entidades apagadas";
+    }
+    return n;
 }
 
 EntityId Editor::pick(float wx, float wy) const {
@@ -220,7 +305,13 @@ void Editor::begin_drag(EntityId id, float wx, float wy) {
     drag_id_ = id;
     drag_inicio_ = Vec2(wx, wy);
     drag_orig_ = t->pos;
+    drag_orig_tamanho_ = t->size;
+    drag_ang0_ = std::atan2(wy - t->pos.y, wx - t->pos.x) * 57.29577951f;
     selected_ = id;
+    if (!is_selected(id)) {
+        selecao_.clear();
+        selecao_.push_back(id);
+    }
     status_ = "arrastando " + scene_.name(id);
 }
 
@@ -228,9 +319,26 @@ void Editor::update_drag(float wx, float wy, float snap) {
     if (drag_id_ == kNoEntity) return;
     Transform2D* t = scene_.transform(drag_id_);
     if (!t) return;
-    const Vec2 alvo = drag_orig_ + Vec2(wx - drag_inicio_.x, wy - drag_inicio_.y);
-    // Grid snap: o objeto anda em passos de `snap` unidades de mundo.
-    t->pos = Vec2(snap_to(alvo.x, snap), snap_to(alvo.y, snap));
+    if (gizmo_ == GizmoMode::Translate) {
+        const Vec2 alvo = drag_orig_ + Vec2(wx - drag_inicio_.x, wy - drag_inicio_.y);
+        // Grid snap: o objeto anda em passos de `snap` unidades de mundo.
+        t->pos = Vec2(snap_to(alvo.x, snap), snap_to(alvo.y, snap));
+    } else if (gizmo_ == GizmoMode::Rotate) {
+        // Ângulo do vetor centro->mouse; snap de 15 graus em relação ao início.
+        const float ang = std::atan2(wy - t->pos.y, wx - t->pos.x) * 57.29577951f;
+        t->rot = snap_to(t->rot + (ang - drag_ang0_), 15.0f);
+        drag_ang0_ = ang;  // acumula: cada passo já está aplicado
+    } else {
+        // Escala proporcional: razão entre a distância atual e a do início do arrasto.
+        const float d0 = std::sqrt((drag_inicio_.x - drag_orig_.x) * (drag_inicio_.x - drag_orig_.x) +
+                                   (drag_inicio_.y - drag_orig_.y) * (drag_inicio_.y - drag_orig_.y));
+        const float d1 = std::sqrt((wx - drag_orig_.x) * (wx - drag_orig_.x) +
+                                   (wy - drag_orig_.y) * (wy - drag_orig_.y));
+        const float fator = d0 > 1.0f ? d1 / d0 : 1.0f;
+        const float sx = snap_to(drag_orig_tamanho_.x * fator, snap > 0.0f ? snap * 0.1f : 0.0f);
+        const float sy = snap_to(drag_orig_tamanho_.y * fator, snap > 0.0f ? snap * 0.1f : 0.0f);
+        t->size = Vec2(sx < 2.0f ? 2.0f : sx, sy < 2.0f ? 2.0f : sy);
+    }
     dirty_ = true;
 }
 
@@ -307,19 +415,22 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
             s.uv = uv_[sp->tile & 15];
             s.color = sp->color;
             s.layer = sp->layer;
-            s.texture = sp->texture;
+            s.texture = sp->texture == kTextureDefault ? atlas_texture_ : sp->texture;
             s.rot = t->rot;  // o inspetor edita, o render agora gira
             r.draw_sprite(s);
         }
-        // Destaque da seleção e do arrasto: 4 quads finos em volta da caixa.
-        const EntityId marcado = selected_;
-        if (marcado != kNoEntity) {
+        // Destaque de TODAS as selecionadas (a primária em verde, as outras em azul).
+        for (const EntityId marcado : selecao_) {
+            if (!scene_.alive(marcado)) continue;
             if (const Transform2D* t = scene_.transform(marcado)) {
                 const float esp = 2.0f * (vp_w / 1280.0f);
                 const float hw = t->size.x * 0.5f + esp * 2.0f;
                 const float hh = t->size.y * 0.5f + esp * 2.0f;
-                const Color cor = dragging() ? Color{1.0f, 0.85f, 0.25f, 1.0f}
-                                             : Color{0.35f, 0.95f, 0.65f, 1.0f};
+                const bool primaria = (marcado == selected_);
+                const Color cor = dragging()
+                                      ? Color{1.0f, 0.85f, 0.25f, 1.0f}
+                                      : (primaria ? Color{0.35f, 0.95f, 0.65f, 1.0f}
+                                                  : Color{0.45f, 0.70f, 1.0f, 1.0f});
                 const Rect lados[4] = {
                     Rect{t->pos.x, t->pos.y + hh, hw * 2.0f, esp},
                     Rect{t->pos.x, t->pos.y - hh, hw * 2.0f, esp},

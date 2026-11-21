@@ -14,6 +14,7 @@
 #include "game/pong.h"
 #include "editor/editor.h"
 #include "editor/probe.h"
+#include <cstdio>
 #include "editor/undo.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
@@ -902,6 +903,147 @@ void test_painel_para_mundo() {
     CHECK_NEAR(w.x, 0.0f, 2.0f);
 }
 
+// ---- M3b restante: gizmo rotate/scale, reciclagem, multi-seleção, stop do play --
+
+void test_gizmo_rotacao_escala() {
+    using namespace eng;
+    Editor ed;
+    ed.set_atlas(make_demo_atlas(4, 4, 32));
+    ed.scene_path = "/tmp/opencode/gizmo2.json";
+    ed.new_scene();
+    const EntityId bola = ed.pick(0.0f, 0.0f);
+    CHECK(bola != kNoEntity);
+    const std::string antes = scene_to_json(ed.scene());
+
+    // ROTAÇÃO: arrasto do centro para cima = 90 graus, com snap de 15
+    ed.set_gizmo_mode(GizmoMode::Rotate);
+    ed.begin_drag(bola, 50.0f, 0.0f);   // começa no eixo x (ângulo 0)
+    ed.update_drag(0.0f, 50.0f, 10.0f); // vai para cima (90 graus)
+    ed.end_drag();
+    const Transform2D* t = ed.scene().transform(bola);
+    CHECK(t != nullptr);
+    CHECK_NEAR(t->rot, 90.0f, 0.01f);
+    const float pos_x_depois = t->pos.x;  // rotação não move
+    CHECK_NEAR(pos_x_depois, 0.0f, 1e-4f);
+
+    // ESCALA: dobra a distância -> dobra o tamanho (snap de 1 unidade)
+    ed.set_gizmo_mode(GizmoMode::Scale);
+    const Vec2 tam_antes = t->size;
+    ed.begin_drag(bola, 50.0f, 0.0f);
+    ed.update_drag(100.0f, 0.0f, 10.0f);
+    ed.end_drag();
+    const Transform2D* e2 = ed.scene().transform(bola);
+    CHECK_NEAR(e2->size.x, tam_antes.x * 2.0f, 1.5f);
+    CHECK_NEAR(e2->size.y, tam_antes.y * 2.0f, 1.5f);
+
+    // cada arrasto é um passo de undo: dois Ctrl+Z voltam ao começo
+    CHECK(ed.undo());  // desfaz a escala
+    CHECK(ed.undo());  // desfaz a rotação
+    CHECK(scene_to_json(ed.scene()) == antes);
+}
+
+void test_reciclagem_de_id() {
+    using namespace eng;
+    Scene s;
+    const EntityId a = s.create("a");
+    const EntityId b = s.create("b");
+    CHECK(a == 1 && b == 2);
+    CHECK(s.destroy(a));
+    CHECK(s.free_ids() == 1);
+    const EntityId c = s.create("c");
+    CHECK(c == a);            // reusou o id apagado
+    CHECK(s.free_ids() == 0);
+    CHECK(s.count() == 2);    // não cresceu
+    CHECK(s.name(c) == "c");  // dado novo, sem herdar o antigo
+    CHECK(!s.has_sprite(c));
+    CHECK(s.alive(b));
+    // id reciclado não colide: c e b são distintos e vivos
+    CHECK(c != b);
+    // create_with_id tira o id da lista de livres
+    CHECK(s.destroy(b));
+    CHECK(s.free_ids() == 1);
+    const EntityId d = s.create_with_id(b, "d");
+    CHECK(d == b);
+    CHECK(s.free_ids() == 0);
+    CHECK(s.count() == 2);
+}
+
+void test_multi_selecao() {
+    using namespace eng;
+    Editor ed;
+    ed.set_atlas(make_demo_atlas(4, 4, 32));
+    ed.scene_path = "/tmp/opencode/multi.json";
+    ed.new_scene();
+    const std::size_t base = ed.scene().count();
+    const EntityId um = ed.scene().id_at(0);
+    const EntityId dois = ed.scene().id_at(1);
+
+    ed.select(um);
+    ed.toggle_select(dois);
+    CHECK(ed.selecao().size() == 2);
+    CHECK(ed.is_selected(um));
+    CHECK(ed.is_selected(dois));
+    CHECK(ed.selected() == dois);   // a última somada é a primária
+    ed.toggle_select(dois);         // shift de novo retira
+    CHECK(ed.selecao().size() == 1);
+    CHECK(!ed.is_selected(dois));
+
+    // apagar apaga TODAS as selecionadas
+    ed.toggle_select(dois);
+    CHECK(ed.selecao().size() == 2);
+    CHECK(ed.delete_selecionadas() == 2);
+    CHECK(ed.scene().count() == base - 2);
+    CHECK(ed.selecao().empty());
+    CHECK(ed.selected() == kNoEntity);
+    // e o undo traz as duas de volta
+    CHECK(ed.undo());
+    CHECK(ed.scene().count() == base);
+}
+
+void test_stop_play_restaura() {
+    using namespace eng;
+    Editor ed;
+    ed.set_atlas(make_demo_atlas(4, 4, 32));
+    ed.scene_path = "/tmp/opencode/playrestore.json";
+    ed.new_scene();
+    const std::string antes = scene_to_json(ed.scene());
+    const EntityId bola = ed.pick(0.0f, 0.0f);
+    CHECK(bola != kNoEntity);
+
+    ed.start_play();
+    CHECK(ed.playing());
+    for (int i = 0; i < 60; ++i) ed.tick(1.0f / 60.0f);
+    // simula o que um jogo faria: escrever na cena durante o play
+    if (Transform2D* t = ed.scene().transform(bola)) t->pos = Vec2(123.0f, -77.0f);
+    CHECK(scene_to_json(ed.scene()) != antes);
+
+    ed.stop_play();
+    CHECK(!ed.playing());
+    CHECK(scene_to_json(ed.scene()) == antes);  // cena de volta ao estado pré-play
+}
+
+void test_asset_watcher() {
+    using namespace eng;
+    const std::string caminho = "/tmp/opencode/asset.txt";
+    std::FILE* f = std::fopen(caminho.c_str(), "w");
+    CHECK(f != nullptr);
+    if (f) {
+        std::fputs("v1", f);
+        std::fclose(f);
+    }
+    FileWatcher w;
+    w.set_path(caminho);
+    CHECK(w.path() == caminho);
+    CHECK(!w.mudou());  // primeiro poll depois do set_path: nada mudou
+    f = std::fopen(caminho.c_str(), "w");
+    if (f) {
+        std::fputs("v2 maior", f);
+        std::fclose(f);
+    }
+    CHECK(w.mudou());
+    CHECK(!w.mudou());  // só dispara uma vez por mudança
+}
+
 }  // namespace
 
 int main() {
@@ -931,6 +1073,11 @@ int main() {
     test_gizmo_translate();
     test_hot_reload();
     test_painel_para_mundo();
+    test_gizmo_rotacao_escala();
+    test_reciclagem_de_id();
+    test_multi_selecao();
+    test_stop_play_restaura();
+    test_asset_watcher();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

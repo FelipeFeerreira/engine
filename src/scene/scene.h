@@ -2,8 +2,9 @@
 // Cena do editor: entidades com componentes, armazenamento contíguo por tipo
 // (ADR-002). Sem herança e sem ECS puro: índice = id-1 e o editor anda nos vetores.
 //
-// v1: id não é reciclado (destruir só marca vazio). Quando reciclar, entra geração no
-// handle — está anotado em docs/M3.md.
+// Ids apagados voltam para uma lista de livres e são reusados (LIFO), então a cena não
+// cresce para sempre no editor. Quem guarda id entre frames (seleção, pai) é avisado:
+// destroy() solta os filhos e o editor limpa a seleção do id reciclado.
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -45,6 +46,7 @@ public:
     std::size_t count() const { return alive_count_; }
     std::size_t capacity() const { return alive_.size(); }
     std::size_t next_id() const { return alive_.size() + 1; }
+    std::size_t free_ids() const { return livres_.size(); }
     EntityId id_at(std::size_t index) const { return static_cast<EntityId>(index + 1); }
 
     const std::string& name(EntityId id) const;
@@ -78,6 +80,7 @@ private:
     std::vector<EntityId> parents_;
     CameraComp camera_{};
     std::size_t alive_count_ = 0;
+    std::vector<EntityId> livres_;
 
     std::size_t index_of(EntityId id) const { return static_cast<std::size_t>(id - 1); }
     bool index_ok(EntityId id) const { return id != kNoEntity && index_of(id) < ids_size(); }

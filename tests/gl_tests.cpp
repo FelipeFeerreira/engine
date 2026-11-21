@@ -97,6 +97,17 @@ void test_rotacao_no_framebuffer(eng::IRenderer& r) {
     CHECK(cobertos > 1300 && cobertos < 1900);
     r.end_target();
     std::printf("  rotacao 90 graus: %d px cobertos (esperado ~1600)\n", cobertos);
+
+    // 45 graus: a AREA é a mesma (1600) e a caixa cresce para ~71x71
+    desenhar(r, 45.0f);
+    const eng::ProbeResult p45 = eng::medir_caixa(r, 0, 0, 200, 100);
+    r.end_target();
+    CHECK(p45.caixa > 0);
+    CHECK(p45.sprites > 1400 && p45.sprites < 1800);
+    CHECK(p45.largura() > 60 && p45.largura() < 80);
+    CHECK(p45.altura() > 60 && p45.altura() < 80);
+    std::printf("  rotacao 45 graus: %lld px, caixa %dx%d\n", p45.sprites, p45.largura(),
+                p45.altura());
 }
 
 void test_letterbox(eng::IRenderer& r) {

@@ -81,6 +81,7 @@ bool g_novo_pedido = false;
 bool g_toggle_play = false;
 bool g_undo_pedido = false;
 bool g_hover_jogo = false;
+bool g_apagar_pedido = false;
 bool g_redo_pedido = false;
 
 void painel_hierarquia(Editor& ed) {
@@ -89,7 +90,9 @@ void painel_hierarquia(Editor& ed) {
     ImGui::Separator();
     if (ImGui::Button("+ Entidade")) ed.create_entity("entidade");
     ImGui::SameLine();
-    if (ImGui::Button("Apagar")) ed.delete_selected();
+    if (ImGui::Button("Apagar")) ed.delete_selecionadas();
+    ImGui::SameLine();
+    ImGui::TextDisabled("%zu selecionada(s)", ed.selecao().size());
     ImGui::Separator();
 
     for (std::size_t i = 0; i < ed.scene().capacity(); ++i) {
@@ -98,7 +101,14 @@ void painel_hierarquia(Editor& ed) {
         const bool tem_sprite = ed.scene().has_sprite(id);
         const std::string rotulo = "#" + std::to_string(id) + "  " + ed.scene().name(id) +
                                    (tem_sprite ? "  (sprite)" : "  (vazio)");
-        if (ImGui::Selectable(rotulo.c_str(), ed.selected() == id)) ed.select(id);
+        if (ImGui::Selectable(rotulo.c_str(), ed.is_selected(id))) {
+            const bool shift = ImGui::GetIO().KeyShift;
+            if (shift) {
+                ed.toggle_select(id);
+            } else {
+                ed.select(id);
+            }
+        }
     }
     ImGui::End();
 }
@@ -238,8 +248,12 @@ void barra_de_status(Editor& ed) {
     ImGui::SetNextWindowSize(ImVec2(1380, 80), ImGuiCond_FirstUseEver);
     ImGui::Begin("Status", nullptr, ImGuiWindowFlags_NoCollapse);
     ImGui::TextWrapped("%s", ed.status().c_str());
-    ImGui::TextDisabled("F5 play/para (no play: autoplay marcado ou setas/W-S) | Ctrl+S salva | "
-                        "Ctrl+Z/Ctrl+Y desfaz/refaz | Esc sai");
+    const char* modo = ed.gizmo_mode() == GizmoMode::Translate
+                           ? "mover (1)"
+                           : (ed.gizmo_mode() == GizmoMode::Rotate ? "girar (2)" : "escalar (3)");
+    ImGui::TextDisabled("gizmo: %s | arrastar no painel move/gira/escala | shift+clique soma | "
+                        "Delete apaga | F5 play | Ctrl+S salva | Ctrl+Z/Y desfaz | Esc sai",
+                        modo);
     ImGui::End();
 }
 
@@ -297,6 +311,8 @@ int run_editor(const EditorOptions& opts) {
     Editor editor;
     editor.set_atlas(atlas);
     editor.load_or_default(opts.scene_path);
+    FileWatcher asset_watch;
+    asset_watch.set_path("assets/atlas.png");
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -340,6 +356,10 @@ int run_editor(const EditorOptions& opts) {
                     }
                 }
                 if (ev.key.key == SDLK_Y && ctrl) g_redo_pedido = true;
+                if (ev.key.key == SDLK_1) editor.set_gizmo_mode(GizmoMode::Translate);
+                if (ev.key.key == SDLK_2) editor.set_gizmo_mode(GizmoMode::Rotate);
+                if (ev.key.key == SDLK_3) editor.set_gizmo_mode(GizmoMode::Scale);
+                if (ev.key.key == SDLK_DELETE) g_apagar_pedido = true;
             }
         }
 
@@ -403,9 +423,12 @@ int run_editor(const EditorOptions& opts) {
                 wy = mundo.y;
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     const EntityId atingida = editor.pick(wx, wy);
-                    if (atingida != kNoEntity) {
+                    const bool shift = ImGui::GetIO().KeyShift;
+                    if (atingida != kNoEntity && shift) {
+                        editor.toggle_select(atingida);  // shift+clique soma/retira
+                    } else if (atingida != kNoEntity) {
                         editor.begin_drag(atingida, wx, wy);
-                    } else {
+                    } else if (!shift) {
                         editor.select(kNoEntity);
                     }
                 }
@@ -420,6 +443,10 @@ int run_editor(const EditorOptions& opts) {
         if (g_redo_pedido) {
             g_redo_pedido = false;
             editor.redo();
+        }
+        if (g_apagar_pedido) {
+            g_apagar_pedido = false;
+            editor.delete_selecionadas();
         }
 
         ImGui::Render();
@@ -502,7 +529,24 @@ int run_editor(const EditorOptions& opts) {
             }
         }
 
-        if (frames % 20 == 0 && !editor.playing()) editor.poll_reload();
+        if (frames % 20 == 0 && !editor.playing()) {
+            editor.poll_reload();
+            // Hot reload de ASSET: o PNG do atlas mudou no disco -> sobe outra textura.
+            if (asset_watch.mudou()) {
+                AtlasImage novo;
+                if (load_atlas_png("assets/atlas.png", novo, 4, 4)) {
+                    const TextureId tex =
+                        renderer->create_texture(novo.width, novo.height, novo.rgba.data());
+                    editor.set_atlas(novo, tex);
+                    editor.set_status("atlas recarregado do disco (hot reload de asset)");
+                    ENG_INFO("editor", "hot reload de asset: atlas %dx%d, textura %u",
+                             novo.width, novo.height, tex);
+                } else {
+                    ENG_WARN("editor", "atlas novo nao carregou; mantendo o anterior");
+                    editor.set_status("hot reload do atlas falhou (mantive o anterior)");
+                }
+            }
+        }
         ms_frame += eng::now_ms() - t_frame;
         ++frames;
         if (opts.frames > 0 && frames >= opts.frames) rodando = false;

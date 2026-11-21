@@ -4,6 +4,7 @@
 // (editor_app.cpp) ser só "desenha isto e chama aquilo".
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "game/pong.h"
 #include "render/IRenderer.h"
@@ -13,6 +14,25 @@
 #include "scene/scene.h"
 
 namespace eng {
+
+// Modo do gizmo: um arrasto no viewport edita posição, rotação ou escala.
+enum class GizmoMode { Translate, Rotate, Scale };
+
+// Vigia de arquivo por data de modificação (mtime). Usado pela cena e pelo asset.
+class FileWatcher {
+public:
+    void set_path(const std::string& p) {
+        path_ = p;
+        sync();
+    }
+    void sync();
+    bool mudou();  // true uma vez, quando o arquivo muda no disco
+    const std::string& path() const { return path_; }
+
+private:
+    std::string path_;
+    std::filesystem::file_time_type mtime_{};
+};
 
 struct EditorOptions {
     int frames = 0;               // >0: fecha sozinho depois de N frames (verificação)
@@ -27,15 +47,20 @@ struct EditorOptions {
 
 class Editor {
 public:
-    void set_atlas(const AtlasImage& atlas);  // guarda os UV dos 16 tiles
+    void set_atlas(const AtlasImage& atlas, TextureId textura = kTextureDefault);
 
     bool load_or_default(const std::string& path);  // carrega; se falhar, cena padrão
     bool save(std::string* err = nullptr);
     void new_scene();
     EntityId create_entity(const char* base_name);
     bool delete_selected();
-    void select(EntityId id) { selected_ = id; }
+    void select(EntityId id);  // seleção única (zera a lista)
     EntityId selected() const { return selected_; }
+    // Multi-seleção: shift+clique alterna; apagar/mover usa a lista toda.
+    void toggle_select(EntityId id);
+    bool is_selected(EntityId id) const;
+    const std::vector<EntityId>& selecao() const { return selecao_; }
+    std::size_t delete_selecionadas();
 
     void start_play();
     void stop_play();
@@ -51,6 +76,14 @@ public:
     // --- M3b/2: gizmo de translação com grid snap -------------------------------
     // Ponto de mundo -> entidade com sprite sob ele (0 = nada). Testa a caixa girada.
     EntityId pick(float wx, float wy) const;
+    GizmoMode gizmo_mode() const { return gizmo_; }
+    void set_gizmo_mode(GizmoMode m) { gizmo_ = m; }
+    void cycle_gizmo() {
+        gizmo_ = gizmo_ == GizmoMode::Translate  ? GizmoMode::Rotate
+                 : gizmo_ == GizmoMode::Rotate   ? GizmoMode::Scale
+                                                 : GizmoMode::Translate;
+    }
+
     void begin_drag(EntityId id, float wx, float wy);
     void update_drag(float wx, float wy, float snap);
     void end_drag();  // fecha o movimento e grava um passo de undo
@@ -97,9 +130,15 @@ private:
     bool dirty_ = false;
     std::string status_;
     UndoStack undo_{64};
+    std::vector<EntityId> selecao_;
+    GizmoMode gizmo_ = GizmoMode::Translate;
     EntityId drag_id_ = kNoEntity;
     Vec2 drag_inicio_{0.0f, 0.0f};
     Vec2 drag_orig_{0.0f, 0.0f};
+    Vec2 drag_orig_tamanho_{0.0f, 0.0f};
+    float drag_ang0_ = 0.0f;
+    std::string play_snapshot_;
+    TextureId atlas_texture_ = kTextureDefault;
     bool reload_enabled_ = true;
     std::filesystem::file_time_type mtime_{};
 };

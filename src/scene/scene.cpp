@@ -11,6 +11,7 @@ void Scene::clear() {
     parents_.clear();
     camera_ = CameraComp{};
     alive_count_ = 0;
+    livres_.clear();
 }
 
 void Scene::ensure(EntityId id) {
@@ -25,7 +26,17 @@ void Scene::ensure(EntityId id) {
 }
 
 EntityId Scene::create(const std::string& name, const Transform2D& t) {
-    const EntityId id = static_cast<EntityId>(alive_.size() + 1);
+    // Recicla o último id liberado antes de crescer (a cena não infla no editor).
+    EntityId id = kNoEntity;
+    while (!livres_.empty()) {
+        const EntityId candidato = livres_.back();
+        livres_.pop_back();
+        if (!index_ok(candidato) || !alive_[index_of(candidato)]) {
+            id = candidato;
+            break;
+        }
+    }
+    if (id == kNoEntity) id = static_cast<EntityId>(alive_.size() + 1);
     ensure(id);
     const std::size_t i = index_of(id);
     alive_[i] = 1;
@@ -42,6 +53,13 @@ EntityId Scene::create_with_id(EntityId id, const std::string& name) {
     if (id == kNoEntity) id = static_cast<EntityId>(alive_.size() + 1);
     ensure(id);
     const std::size_t i = index_of(id);
+    // se esse id estava na lista de livres, sai dela (o arquivo manda)
+    for (auto it = livres_.begin(); it != livres_.end(); ++it) {
+        if (*it == id) {
+            livres_.erase(it);
+            break;
+        }
+    }
     if (!alive_[i]) ++alive_count_;
     alive_[i] = 1;
     names_[i] = name;
@@ -59,6 +77,15 @@ bool Scene::destroy(EntityId id) {
     has_sprite_[i] = 0;
     parents_[i] = kNoEntity;
     --alive_count_;
+    // entra na lista de livres (uma vez só)
+    bool ja = false;
+    for (const EntityId l : livres_) {
+        if (l == id) {
+            ja = true;
+            break;
+        }
+    }
+    if (!ja) livres_.push_back(id);
     // filhos ficam soltos como raiz (o editor não apaga em cascata no v1)
     for (std::size_t k = 0; k < parents_.size(); ++k) {
         if (parents_[k] == id) parents_[k] = kNoEntity;
