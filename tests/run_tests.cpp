@@ -790,6 +790,118 @@ void test_editor_dirty() {
     CHECK(ed.dirty());
 }
 
+// ---- M3b/2: gizmo de translação e hot reload --------------------------------
+
+void test_gizmo_translate() {
+    using namespace eng;
+    Editor ed;
+    ed.set_atlas(make_demo_atlas(4, 4, 32));
+    ed.scene_path = "/tmp/opencode/gizmo.json";
+    ed.new_scene();
+    const std::string antes = scene_to_json(ed.scene());
+
+    // pick: no centro do campo está a bola (layer 1); muito longe não pega nada
+    const EntityId bola = ed.pick(0.0f, 0.0f);
+    CHECK(bola != kNoEntity);
+    CHECK(ed.scene().has_sprite(bola));
+    CHECK(ed.pick(-5000.0f, 5000.0f) == kNoEntity);
+    // o chão é largo e fino em y=-340: pega em x=300, não pega em x=300,y=0
+    CHECK(ed.pick(300.0f, -340.0f) != kNoEntity);
+    CHECK(ed.pick(300.0f, 0.0f) == kNoEntity || ed.scene().name(ed.pick(300.0f, 0.0f)) != "chao");
+
+    // grid snap
+    CHECK_NEAR(snap_to(13.0f, 10.0f), 10.0f, 1e-4f);
+    CHECK_NEAR(snap_to(16.0f, 10.0f), 20.0f, 1e-4f);
+    CHECK_NEAR(snap_to(-14.0f, 10.0f), -10.0f, 1e-4f);
+    CHECK_NEAR(snap_to(5.0f, 0.0f), 5.0f, 1e-4f);  // sem grid = sem mudança
+
+    // arrasto com snap: de (0,0) para (37,-23) com passo 10 -> (40,-20)
+    ed.begin_drag(bola, 0.0f, 0.0f);
+    CHECK(ed.dragging());
+    CHECK(ed.selected() == bola);
+    ed.update_drag(37.0f, -23.0f, 10.0f);
+    const Transform2D* t = ed.scene().transform(bola);
+    CHECK(t != nullptr);
+    CHECK_NEAR(t->pos.x, 40.0f, 1e-4f);
+    CHECK_NEAR(t->pos.y, -20.0f, 1e-4f);
+    ed.end_drag();
+    CHECK(!ed.dragging());
+    CHECK(ed.dirty());
+    CHECK(scene_to_json(ed.scene()) != antes);
+
+    // Ctrl+Z devolve a posição: um arrasto = um passo de undo
+    CHECK(ed.undo());
+    const Transform2D* volta = ed.scene().transform(bola);
+    CHECK_NEAR(volta->pos.x, 0.0f, 1e-4f);
+    CHECK_NEAR(volta->pos.y, 0.0f, 1e-4f);
+    CHECK(scene_to_json(ed.scene()) == antes);
+}
+
+void test_hot_reload() {
+    using namespace eng;
+    const std::string caminho = "/tmp/opencode/reload.json";
+    Scene inicial;
+    inicial.create("a");
+    CHECK(scene_save(inicial, caminho, nullptr));
+
+    Editor ed;
+    ed.set_atlas(make_demo_atlas(4, 4, 32));
+    CHECK(ed.load_or_default(caminho));
+    CHECK(ed.scene().count() == 1);
+    CHECK(!ed.poll_reload());  // ninguém mexeu no arquivo
+
+    // outro processo grava 3 entidades
+    Scene fora;
+    fora.create("a");
+    fora.create("b");
+    fora.create("c");
+    CHECK(scene_save(fora, caminho, nullptr));
+    CHECK(ed.poll_reload());
+    CHECK(ed.scene().count() == 3);
+
+    // desligado, não recarrega
+    ed.set_reload_enabled(false);
+    Scene outra;
+    outra.create("so");
+    CHECK(scene_save(outra, caminho, nullptr));
+    CHECK(!ed.poll_reload());
+    CHECK(ed.scene().count() == 3);
+}
+
+void test_painel_para_mundo() {
+    using namespace eng;
+    // Painel de 716x403 colocado em (281,188) numa janela 1280x720 (o caso medido).
+    Camera2D cam(1280.0f, 720.0f);
+    cam.set_position(Vec2(0.0f, 0.0f));
+    Vec2 w;
+    // centro da caixa -> centro do mundo
+    const float cx = 281.0f + 716.0f * 0.5f;
+    const float cy_points = 720.0f - (188.0f + 403.0f * 0.5f);  // y do ImGui (para baixo)
+    CHECK(painel_para_mundo(281, 188, 716, 403, 1280, 720, 720, 1.0f, cx, cy_points, cam, w));
+    CHECK_NEAR(w.x, 0.0f, 1.0f);
+    CHECK_NEAR(w.y, 0.0f, 1.0f);
+
+    // canto superior esquerdo da caixa -> canto do mundo (y para cima)
+    CHECK(painel_para_mundo(281, 188, 716, 403, 1280, 720, 720, 1.0f, 281.0f,
+                            720.0f - (188.0f + 403.0f), cam, w));
+    CHECK_NEAR(w.x, -640.0f, 4.0f);
+    CHECK_NEAR(w.y, 360.0f, 4.0f);
+
+    // fora da caixa (barra do letterbox) não mapeia
+    CHECK(!painel_para_mundo(281, 188, 716, 403, 1280, 720, 720, 1.0f, 10.0f, 10.0f, cam, w));
+
+    // câmera deslocada: o centro da caixa é a posição da câmera
+    cam.set_position(Vec2(100.0f, -50.0f));
+    CHECK(painel_para_mundo(281, 188, 716, 403, 1280, 720, 720, 1.0f, cx, cy_points, cam, w));
+    CHECK_NEAR(w.x, 100.0f, 1.0f);
+    CHECK_NEAR(w.y, -50.0f, 1.0f);
+
+    // escala (alto DPI): caixa e janela em pixels dobrados, mouse em points (metade)
+    Camera2D c2(1280.0f, 720.0f);
+    CHECK(painel_para_mundo(562, 376, 1432, 806, 1280, 720, 1440, 2.0f, cx, cy_points, c2, w));
+    CHECK_NEAR(w.x, 0.0f, 2.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -816,6 +928,9 @@ int main() {
     test_scene_json_limites();
     test_probe_classificador();
     test_editor_dirty();
+    test_gizmo_translate();
+    test_hot_reload();
+    test_painel_para_mundo();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

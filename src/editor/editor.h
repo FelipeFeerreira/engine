@@ -2,6 +2,7 @@
 // Estado do editor (M3a): cena, seleção, play-in-editor e salvar/carregar.
 // Sem ImGui e sem SDL aqui de propósito: é o que dá para testar e o que deixa a UI
 // (editor_app.cpp) ser só "desenha isto e chama aquilo".
+#include <filesystem>
 #include <string>
 
 #include "game/pong.h"
@@ -47,6 +48,21 @@ public:
     // Desenha a cena (edição) ou o Pong (play) na viewport do painel informado.
     void draw_world(IRenderer& r, float vp_w, float vp_h);
 
+    // --- M3b/2: gizmo de translação com grid snap -------------------------------
+    // Ponto de mundo -> entidade com sprite sob ele (0 = nada). Testa a caixa girada.
+    EntityId pick(float wx, float wy) const;
+    void begin_drag(EntityId id, float wx, float wy);
+    void update_drag(float wx, float wy, float snap);
+    void end_drag();  // fecha o movimento e grava um passo de undo
+    bool dragging() const { return drag_id_ != kNoEntity; }
+    EntityId dragged() const { return drag_id_; }
+
+    // --- hot reload da cena em disco -------------------------------------------
+    void set_reload_enabled(bool on) { reload_enabled_ = on; }
+    bool reload_enabled() const { return reload_enabled_; }
+    bool poll_reload();  // true se recarregou (arquivo mudou fora do editor)
+    void sync_mtime();
+
     Scene& scene() { return scene_; }
     const Scene& scene() const { return scene_; }
     PongWorld& pong() { return pong_; }
@@ -81,7 +97,21 @@ private:
     bool dirty_ = false;
     std::string status_;
     UndoStack undo_{64};
+    EntityId drag_id_ = kNoEntity;
+    Vec2 drag_inicio_{0.0f, 0.0f};
+    Vec2 drag_orig_{0.0f, 0.0f};
+    bool reload_enabled_ = true;
+    std::filesystem::file_time_type mtime_{};
 };
+
+// Arredonda para o múltiplo mais próximo de `passo` (grid snap do gizmo).
+float snap_to(float v, float passo);
+
+// Mouse (points do ImGui) -> mundo, atravessando o letterbox do painel.
+// `bx,by,bw,bh` é o retângulo do blit em pixels (y do GL, origem embaixo);
+// `alvo_w/alvo_h` é a resolução do alvo (1280x720). Devolve false fora da caixa.
+bool painel_para_mundo(int bx, int by, int bw, int bh, int alvo_w, int alvo_h, int win_h,
+                       float esc, float mx, float my, const Camera2D& cam, Vec2& out);
 
 // Entrada do modo editor (SDL3 + ImGui). Definida em editor_app.cpp.
 int run_editor(const EditorOptions& opts);

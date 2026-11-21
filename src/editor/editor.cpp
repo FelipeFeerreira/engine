@@ -1,6 +1,7 @@
 #include "editor/editor.h"
 
 #include <cmath>
+#include <filesystem>
 
 #include "core/log.h"
 #include "game/pong_render.h"
@@ -29,6 +30,7 @@ bool Editor::load_or_default(const std::string& path) {
             }
         }
         reset_undo();
+        sync_mtime();
         return true;
     }
     new_scene();
@@ -91,6 +93,7 @@ bool Editor::save(std::string* err) {
     const bool ok = scene_save(scene_, scene_path, err);
     if (ok) {
         dirty_ = false;
+        sync_mtime();
         status_ = "salvo: " + scene_path;
     } else {
         status_ = "falhou ao salvar: " + (err ? *err : std::string("?"));
@@ -165,6 +168,116 @@ void Editor::tick(float dt, float eixo) {
     pong_.tick(dt, autoplay_ ? pong_.auto_axis() : eixo);
 }
 
+float snap_to(float v, float passo) {
+    if (passo <= 0.0f) return v;
+    return std::round(v / passo) * passo;
+}
+
+bool painel_para_mundo(int bx, int by, int bw, int bh, int alvo_w, int alvo_h, int win_h,
+                       float esc, float mx, float my, const Camera2D& cam, Vec2& out) {
+    if (bw <= 0 || bh <= 0 || alvo_w <= 0 || alvo_h <= 0) return false;
+    const float px = mx * esc;
+    const float py = static_cast<float>(win_h) - my * esc;  // GL: y para cima
+    const float u = (px - static_cast<float>(bx)) / static_cast<float>(bw);
+    const float v = (py - static_cast<float>(by)) / static_cast<float>(bh);
+    if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) return false;
+    // Pixel do alvo (y para baixo, que é o que a câmera espera).
+    const float fx = u * static_cast<float>(alvo_w);
+    const float fy = v * static_cast<float>(alvo_h);
+    out = cam.screen_to_world(Vec2(fx, static_cast<float>(alvo_h) - fy));
+    return true;
+}
+
+EntityId Editor::pick(float wx, float wy) const {
+    // Do topo para a base: o último desenhado (maior layer) ganha o clique.
+    EntityId melhor = kNoEntity;
+    int melhor_layer = -1000;
+    for (std::size_t i = 0; i < scene_.capacity(); ++i) {
+        const EntityId id = scene_.id_at(i);
+        if (!scene_.alive(id)) continue;
+        const SpriteComp* sp = scene_.sprite(id);
+        const Transform2D* t = scene_.transform(id);
+        if (!sp || !t) continue;
+        // Leva o ponto para o espaço do sprite (desfaz a rotação dele).
+        const float rad = -t->rot * 0.01745329252f;
+        const float dx = wx - t->pos.x;
+        const float dy = wy - t->pos.y;
+        const float lx = dx * std::cos(rad) - dy * std::sin(rad);
+        const float ly = dx * std::sin(rad) + dy * std::cos(rad);
+        if (std::fabs(lx) > t->size.x * 0.5f || std::fabs(ly) > t->size.y * 0.5f) continue;
+        if (sp->layer >= melhor_layer) {
+            melhor_layer = sp->layer;
+            melhor = id;
+        }
+    }
+    return melhor;
+}
+
+void Editor::begin_drag(EntityId id, float wx, float wy) {
+    if (id == kNoEntity) return;
+    const Transform2D* t = scene_.transform(id);
+    if (!t) return;
+    drag_id_ = id;
+    drag_inicio_ = Vec2(wx, wy);
+    drag_orig_ = t->pos;
+    selected_ = id;
+    status_ = "arrastando " + scene_.name(id);
+}
+
+void Editor::update_drag(float wx, float wy, float snap) {
+    if (drag_id_ == kNoEntity) return;
+    Transform2D* t = scene_.transform(drag_id_);
+    if (!t) return;
+    const Vec2 alvo = drag_orig_ + Vec2(wx - drag_inicio_.x, wy - drag_inicio_.y);
+    // Grid snap: o objeto anda em passos de `snap` unidades de mundo.
+    t->pos = Vec2(snap_to(alvo.x, snap), snap_to(alvo.y, snap));
+    dirty_ = true;
+}
+
+void Editor::end_drag() {
+    if (drag_id_ == kNoEntity) return;
+    const std::string nome = scene_.name(drag_id_);
+    const Transform2D* t = scene_.transform(drag_id_);
+    if (t) {
+        status_ = "movido " + nome + " para " + std::to_string(static_cast<int>(t->pos.x)) + "," +
+                  std::to_string(static_cast<int>(t->pos.y));
+    }
+    drag_id_ = kNoEntity;
+    commit_undo();  // um arrasto = um passo de undo
+}
+
+void Editor::sync_mtime() {
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(scene_path, ec);
+    if (!ec) mtime_ = t;
+}
+
+bool Editor::poll_reload() {
+    if (!reload_enabled_ || playing_ || dragging()) return false;
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(scene_path, ec);
+    if (ec) return false;               // arquivo sumiu: não faz nada
+    if (mtime_ == std::filesystem::file_time_type{}) {
+        mtime_ = t;
+        return false;
+    }
+    if (t == mtime_) return false;
+    mtime_ = t;
+    Scene recarregada;
+    std::string err;
+    if (!scene_load(recarregada, scene_path, &err)) {
+        status_ = "hot reload falhou: " + err;
+        return false;
+    }
+    scene_ = recarregada;
+    if (!scene_.alive(selected_)) selected_ = kNoEntity;
+    dirty_ = false;
+    commit_undo();  // o reload entra no histórico: Ctrl+Z volta ao estado anterior
+    status_ = "cena recarregada do disco (hot reload)";
+    ENG_INFO("editor", "hot reload: %zu entidades de %s", scene_.count(), scene_path.c_str());
+    return true;
+}
+
 void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
     r.begin_frame();
     r.clear(Color{0.05f, 0.06f, 0.09f, 1.0f});
@@ -197,6 +310,31 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
             s.texture = sp->texture;
             s.rot = t->rot;  // o inspetor edita, o render agora gira
             r.draw_sprite(s);
+        }
+        // Destaque da seleção e do arrasto: 4 quads finos em volta da caixa.
+        const EntityId marcado = selected_;
+        if (marcado != kNoEntity) {
+            if (const Transform2D* t = scene_.transform(marcado)) {
+                const float esp = 2.0f * (vp_w / 1280.0f);
+                const float hw = t->size.x * 0.5f + esp * 2.0f;
+                const float hh = t->size.y * 0.5f + esp * 2.0f;
+                const Color cor = dragging() ? Color{1.0f, 0.85f, 0.25f, 1.0f}
+                                             : Color{0.35f, 0.95f, 0.65f, 1.0f};
+                const Rect lados[4] = {
+                    Rect{t->pos.x, t->pos.y + hh, hw * 2.0f, esp},
+                    Rect{t->pos.x, t->pos.y - hh, hw * 2.0f, esp},
+                    Rect{t->pos.x - hw, t->pos.y, esp, hh * 2.0f},
+                    Rect{t->pos.x + hw, t->pos.y, esp, hh * 2.0f}};
+                for (const Rect& lado : lados) {
+                    Sprite m;
+                    m.rect = lado;
+                    m.uv = uv_[0];
+                    m.color = cor;
+                    m.layer = 99;
+                    m.texture = kTextureDefault;
+                    r.draw_sprite(m);
+                }
+            }
         }
     }
     r.end_frame();

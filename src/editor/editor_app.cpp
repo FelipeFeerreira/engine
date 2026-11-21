@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "core/profiler.h"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
@@ -63,6 +64,8 @@ struct Gl {
 constexpr unsigned int kGL_SCISSOR_TEST = 0x0C11;
 // Resolução interna do jogo: independente do tamanho do painel (é o ponto do FBO).
 constexpr int kGameW = 1280;
+// Passo do grid snap do gizmo (unidades de mundo).
+constexpr float kGridSnap = 10.0f;
 constexpr int kGameH = 720;
 constexpr unsigned int kGL_COLOR_BUFFER_BIT = 0x00004000;
 
@@ -77,6 +80,7 @@ bool g_salvar_pedido = false;
 bool g_novo_pedido = false;
 bool g_toggle_play = false;
 bool g_undo_pedido = false;
+bool g_hover_jogo = false;
 bool g_redo_pedido = false;
 
 void painel_hierarquia(Editor& ed) {
@@ -185,6 +189,7 @@ void painel_jogo(Editor& ed) {
     const ImVec2 tam = ImGui::GetWindowSize();
     g_painel_jogo = PainelRect{pos.x, pos.y, tam.x, tam.y};
 
+    g_hover_jogo = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     if (ed.playing()) {
         ImGui::Text("PLAY  |  %d x %d  |  alvo %d  |  ticks %lld%s", ed.pong().score_player(),
                     ed.pong().score_ai(), ed.pong().target_score, ed.pong().ticks(),
@@ -310,6 +315,10 @@ int run_editor(const EditorOptions& opts) {
     int frames = 0;
     long long cobertura = -1;
     bool probe_reprovado = false;
+    int w_px = opts.width;
+    int h_px = opts.height;
+    double ms_mundo = 0.0, ms_mundo_max = 0.0, ms_blit = 0.0, ms_frame = 0.0;
+    long long n_medido = 0;
     double ultimo = SDL_GetTicks() / 1000.0;
     bool rodando = true;
     while (rodando) {
@@ -340,6 +349,9 @@ int run_editor(const EditorOptions& opts) {
 
         int w = 0, h = 0;
         SDL_GetWindowSizeInPixels(janela, &w, &h);
+        w_px = w;
+        h_px = h;
+        const double t_frame = eng::now_ms();
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
@@ -373,6 +385,38 @@ int run_editor(const EditorOptions& opts) {
             g_undo_pedido = false;
             editor.undo();
         }
+
+        // Gizmo (só em edição): clique pega a entidade, arrasto move com grid snap,
+        // soltar fecha o movimento (e grava um passo de undo).
+        if (!editor.playing() && g_hover_jogo) {
+            const ImVec2 mp = ImGui::GetIO().MousePos;
+            const float esc_mouse = ImGui::GetMainViewport()->Size.x > 1.0f
+                                        ? static_cast<float>(w_px) / ImGui::GetMainViewport()->Size.x
+                                        : 1.0f;
+            float wx = 0.0f, wy = 0.0f;
+            int bx = 0, by = 0, bw = 0, bh = 0;
+            renderer->blit_rect(bx, by, bw, bh);
+            Vec2 mundo;
+            if (painel_para_mundo(bx, by, bw, bh, kGameW, kGameH, h_px, esc_mouse, mp.x, mp.y,
+                                  editor.camera(), mundo)) {
+                wx = mundo.x;
+                wy = mundo.y;
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    const EntityId atingida = editor.pick(wx, wy);
+                    if (atingida != kNoEntity) {
+                        editor.begin_drag(atingida, wx, wy);
+                    } else {
+                        editor.select(kNoEntity);
+                    }
+                }
+                if (editor.dragging() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    editor.update_drag(wx, wy, kGridSnap);
+                }
+            }
+            if (editor.dragging() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                editor.end_drag();
+            }
+        }
         if (g_redo_pedido) {
             g_redo_pedido = false;
             editor.redo();
@@ -396,12 +440,21 @@ int run_editor(const EditorOptions& opts) {
             const int pw = static_cast<int>(g_painel_jogo.w * esc);
             const int ph = static_cast<int>(g_painel_jogo.h * esc);
             const int py = h - static_cast<int>(g_painel_jogo.y * esc) - ph;  // GL: y para cima
+            const double t_mundo = eng::now_ms();
             if (renderer->begin_target(kGameW, kGameH)) {
                 editor.draw_world(*renderer, static_cast<float>(kGameW),
                                   static_cast<float>(kGameH));
                 renderer->end_target();
             }
+            const double t_blit = eng::now_ms();
             renderer->blit_target(px, py, pw, ph);
+            const double t_fim = eng::now_ms();
+            const double d_mundo = t_blit - t_mundo;
+            const double d_blit = t_fim - t_blit;
+            ms_mundo += d_mundo;
+            if (d_mundo > ms_mundo_max) ms_mundo_max = d_mundo;
+            ms_blit += d_blit;
+            ++n_medido;
             gl.viewport(0, 0, w, h);
 
             if (opts.probe && (opts.frames <= 0 || frames == opts.frames - 1)) {
@@ -449,6 +502,8 @@ int run_editor(const EditorOptions& opts) {
             }
         }
 
+        if (frames % 20 == 0 && !editor.playing()) editor.poll_reload();
+        ms_frame += eng::now_ms() - t_frame;
         ++frames;
         if (opts.frames > 0 && frames >= opts.frames) rodando = false;
     }
@@ -460,10 +515,14 @@ int run_editor(const EditorOptions& opts) {
 
     ENG_INFO("editor",
              "fim: %d frames | %zu entidades | play %s | %lld ticks de jogo | placar %d x %d | "
-             "SPRITES %lld px | %d chamadas no ultimo frame",
+             "SPRITES %lld px | %d chamadas no ultimo frame | mundo %.3f ms (max %.3f) | "
+             "blit %.3f ms | frame %.3f ms | %lld amostras",
              frames, editor.scene().count(), editor.playing() ? "ligado" : "parado",
              editor.pong().ticks(), editor.pong().score_player(), editor.pong().score_ai(),
-             cobertura, renderer->stats().draw_calls);
+             cobertura, renderer->stats().draw_calls,
+             n_medido ? ms_mundo / static_cast<double>(n_medido) : 0.0, ms_mundo_max,
+             n_medido ? ms_blit / static_cast<double>(n_medido) : 0.0,
+             frames ? ms_frame / static_cast<double>(frames) : 0.0, n_medido);
     std::printf("editor: %zu entidades | cena %s | placar %d x %d | frames %d\n",
                 editor.scene().count(), editor.scene_path.c_str(), editor.pong().score_player(),
                 editor.pong().score_ai(), frames);
