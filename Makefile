@@ -26,7 +26,7 @@ CPPFLAGS += -DENGINE_HAVE_SDL3 $(SDL3_CFLAGS)
 LDFLAGS  += $(shell pkg-config --libs sdl3 2>/dev/null) -l:libGL.so.1
 endif
 
-CORE_SRC := $(wildcard src/core/*.cpp) $(wildcard src/platform/*.cpp) $(wildcard src/render/*.cpp) $(wildcard src/game/*.cpp) $(wildcard src/scene/*.cpp) src/editor/editor.cpp src/editor/undo.cpp
+CORE_SRC := $(wildcard src/core/*.cpp) $(wildcard src/platform/*.cpp) $(wildcard src/render/*.cpp) $(wildcard src/game/*.cpp) $(wildcard src/scene/*.cpp) src/editor/editor.cpp src/editor/undo.cpp src/editor/probe.cpp
 # Editor (M3a): ImGui vendorizado + backend SDL3/OpenGL3, so no binario com janela.
 IMGUI ?= third_party/imgui
 IMGUI_SRC := $(IMGUI)/imgui.cpp $(IMGUI)/imgui_draw.cpp $(IMGUI)/imgui_tables.cpp $(IMGUI)/imgui_widgets.cpp $(IMGUI)/backends/imgui_impl_sdl3.cpp $(IMGUI)/backends/imgui_impl_opengl3.cpp

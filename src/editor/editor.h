@@ -39,7 +39,10 @@ public:
     void start_play();
     void stop_play();
     bool playing() const { return playing_; }
-    void tick(float dt);  // só avança quando está em play
+    // Só avança em play. Com autoplay o bot joga; sem, `eixo` vem do teclado (-1..1).
+    void tick(float dt, float eixo = 0.0f);
+    void set_autoplay(bool on) { autoplay_ = on; }
+    bool autoplay() const { return autoplay_; }
 
     // Desenha a cena (edição) ou o Pong (play) na viewport do painel informado.
     void draw_world(IRenderer& r, float vp_w, float vp_h);
@@ -61,6 +64,8 @@ public:
     const std::string& status() const { return status_; }
     void set_status(std::string s) { status_ = std::move(s); }
     bool dirty() const { return dirty_; }
+    // Qualquer edição de campo no inspetor chama isto: o título passa a dizer "nao salvo".
+    void mark_dirty() { dirty_ = true; }
 
     std::string scene_path;
 
@@ -72,6 +77,7 @@ private:
     EntityId selected_ = kNoEntity;
     PongWorld pong_;
     bool playing_ = false;
+    bool autoplay_ = true;
     bool dirty_ = false;
     std::string status_;
     UndoStack undo_{64};

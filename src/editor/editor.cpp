@@ -19,7 +19,15 @@ bool Editor::load_or_default(const std::string& path) {
     if (scene_load(scene_, path, &err)) {
         status_ = "cena carregada: " + path + " (" + std::to_string(scene_.count()) + " entidades)";
         dirty_ = false;
-        selected_ = scene_.count() > 0 ? scene_.id_at(0) : kNoEntity;
+        // Primeira entidade VIVA (id_at(0) pode estar morto em cena editada).
+        selected_ = kNoEntity;
+        for (std::size_t i = 0; i < scene_.capacity(); ++i) {
+            const EntityId id = scene_.id_at(i);
+            if (scene_.alive(id)) {
+                selected_ = id;
+                break;
+            }
+        }
         reset_undo();
         return true;
     }
@@ -38,7 +46,11 @@ void Editor::new_scene() {
 
 void Editor::reset_undo() { undo_.reset(scene_to_json(scene_), selected_); }
 
-void Editor::commit_undo() { undo_.commit(scene_to_json(scene_), selected_); }
+void Editor::commit_undo() {
+    undo_.commit(scene_to_json(scene_), selected_);
+    // Qualquer edição que chega aqui mudou o conteúdo: o título passa a "nao salvo".
+    dirty_ = true;
+}
 
 bool Editor::undo() {
     std::string estado;
@@ -139,15 +151,18 @@ void Editor::start_play() {
 
 void Editor::stop_play() {
     playing_ = false;
+    // A câmera do play é enquadrada no campo: volta para a câmera de edição.
+    camera_.set_zoom(scene_.camera().zoom > 0.0f ? scene_.camera().zoom : 1.0f);
+    camera_.set_position(scene_.camera().pos);
     status_ = "play parado: placar " + std::to_string(pong_.score_player()) + " x " +
               std::to_string(pong_.score_ai());
     ENG_INFO("editor", "play parado: placar %d x %d, %lld ticks", pong_.score_player(),
              pong_.score_ai(), pong_.ticks());
 }
 
-void Editor::tick(float dt) {
+void Editor::tick(float dt, float eixo) {
     if (!playing_) return;
-    pong_.tick(dt, pong_.auto_axis());
+    pong_.tick(dt, autoplay_ ? pong_.auto_axis() : eixo);
 }
 
 void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {

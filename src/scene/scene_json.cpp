@@ -15,6 +15,40 @@ namespace {
 using oj = nlohmann::ordered_json;
 
 constexpr int kSceneVersion = 1;
+// Teto de id: o id do arquivo indexa vetores, então um id absurdo pediria memória
+// absurda (revisão de 21/11: id 5.000.000 = 547 MB; id 4e9 = bad_alloc).
+constexpr EntityId kMaxEntityId = 1000000;
+
+// Linhas do texto em que aparece `"id": <valor>` — é o que dá "aviso com a linha".
+std::vector<int> linhas_com_id(const std::string& texto, EntityId id) {
+    std::vector<int> linhas;
+    int linha = 1;
+    std::size_t pos = 0;
+    while (pos <= texto.size()) {
+        const std::size_t fim = texto.find('\n', pos);
+        const std::string l =
+            texto.substr(pos, fim == std::string::npos ? std::string::npos : fim - pos);
+        // Uma linha pode ter VÁRIOS "id" (JSON compacto): percorre todas as ocorrências.
+        std::size_t busca = 0;
+        while ((busca = l.find("\"id\"", busca)) != std::string::npos) {
+            std::size_t i = busca + 4;
+            busca += 4;
+            while (i < l.size() && (l[i] == ' ' || l[i] == ':')) ++i;
+            long long v = 0;
+            bool tem = false;
+            while (i < l.size() && l[i] >= '0' && l[i] <= '9') {
+                v = v * 10 + (l[i] - '0');
+                ++i;
+                tem = true;
+            }
+            if (tem && static_cast<EntityId>(v) == id) linhas.push_back(linha);
+        }
+        ++linha;
+        if (fim == std::string::npos) break;
+        pos = fim + 1;
+    }
+    return linhas;
+}
 
 // 3 casas decimais em TUDO: é o que faz o round-trip ser byte-idêntico (o valor que sai
 // já está no formato que volta).
@@ -162,6 +196,8 @@ bool scene_from_json(Scene& scene, const std::string& text, std::string* err) {
 
     // Passo 1: entidades, componentes e o id do pai guardado para depois.
     std::vector<std::pair<EntityId, EntityId>> pais;
+    std::vector<std::pair<EntityId, EntityId>> renumerados;  // (id do arquivo, id novo)
+    EntityId proximo_livre = 0;
     for (const auto& e : root["entities"]) {
         if (!e.is_object()) continue;
         warn_unknown(e, kEntityKeys, "entidade");
@@ -171,7 +207,32 @@ bool scene_from_json(Scene& scene, const std::string& text, std::string* err) {
         const std::string nome = e.contains("name") && e["name"].is_string()
                                      ? e["name"].get<std::string>()
                                      : std::string("entidade");
-        const EntityId novo = scene.create_with_id(id, nome);
+        if (id > kMaxEntityId) {
+            const std::vector<int> linhas = linhas_com_id(text, id);
+            const std::string onde = linhas.empty() ? std::string("?") : std::to_string(linhas.front());
+            const std::string msg = "id " + std::to_string(id) + " na linha " + onde +
+                                    " acima do teto " + std::to_string(kMaxEntityId) +
+                                    "; cena recusada";
+            ENG_ERROR("scene", "%s", msg.c_str());
+            if (err) *err = msg;
+            scene.clear();
+            return false;
+        }
+
+        EntityId id_efetivo = id;
+        if (id != kNoEntity && scene.alive(id)) {
+            // Id repetido: a primeira ocorrência fica com o id do arquivo e a segunda é
+            // renumerada para o próximo livre (determinístico: ordem do arquivo).
+            if (proximo_livre == 0) proximo_livre = static_cast<EntityId>(scene.capacity() + 1);
+            id_efetivo = proximo_livre++;
+            const std::vector<int> linhas = linhas_com_id(text, id);
+            const std::string linha = linhas.empty() ? std::string("?") : std::to_string(linhas.back());
+            ENG_WARN("scene",
+                     "id %u repetido na linha %s: entidade '%s' renumerada para id %u",
+                     id, linha.c_str(), nome.c_str(), id_efetivo);
+            renumerados.emplace_back(id, id_efetivo);
+        }
+        const EntityId novo = scene.create_with_id(id_efetivo, nome);
 
         if (e.contains("transform") && e["transform"].is_object()) {
             const oj& tf = e["transform"];
@@ -208,7 +269,8 @@ bool scene_from_json(Scene& scene, const std::string& text, std::string* err) {
         }
     }
 
-    ENG_INFO("scene", "cena carregada: %zu entidades, versao %d", scene.count(), version);
+    ENG_INFO("scene", "cena carregada: %zu entidades, versao %d%s", scene.count(), version,
+             renumerados.empty() ? "" : " (ids repetidos foram renumerados)");
     return true;
 }
 

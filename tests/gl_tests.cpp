@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "editor/probe.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/camera2d.h"
@@ -119,6 +120,60 @@ void test_letterbox(eng::IRenderer& r) {
     std::printf("  letterbox: painel 400x400 -> %dx%d ; painel 800x300 -> %dx%d\n", 400, 225, w, h);
 }
 
+
+// A sonda da revisão 2: caixa sozinha não prova desenho.
+void test_probe_vazio_e_com_sprite(eng::IRenderer& r) {
+    // 1) alvo limpo, sem sprite: caixa > 0 e ZERO sprites
+    CHECK(r.begin_target(320, 180));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    r.end_frame();
+    eng::ProbeResult vazio = eng::medir_caixa(r, 0, 0, 320, 180);
+    r.end_target();
+    CHECK(vazio.leu);
+    CHECK(vazio.caixa == 320 * 180);   // a caixa toda é "blit"
+    CHECK(vazio.sprites == 0);         // e nenhum sprite
+    CHECK(!vazio.tem_sprite());        // a sonda reprova
+    std::printf("  probe vazio: caixa %lld px, sprites %lld px -> reprova\n", vazio.caixa,
+                vazio.sprites);
+
+    // 2) com 40 sprites: sprites > 0
+    CHECK(r.begin_target(320, 180));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    eng::Camera2D cam(320.0f, 180.0f);
+    r.set_camera(cam);
+    for (int i = 0; i < 40; ++i) {
+        eng::Sprite s;
+        s.rect = eng::Rect{-140.0f + (i % 8) * 40.0f, 60.0f - (i / 8) * 30.0f, 24.0f, 24.0f};
+        s.uv = eng::uv_for_tile(eng::make_demo_atlas(), 1 + (i % 8));
+        r.draw_sprite(s);
+    }
+    r.end_frame();
+    eng::ProbeResult cheio = eng::medir_caixa(r, 0, 0, 320, 180);
+    r.end_target();
+    CHECK(cheio.tem_sprite());
+    CHECK(cheio.sprites > 1000);
+    CHECK(cheio.caixa == 320 * 180);
+    std::printf("  probe com 40 sprites: caixa %lld px, sprites %lld px (%.1f%% da caixa)\n",
+                cheio.caixa, cheio.sprites, cheio.fracao_sprites() * 100.0);
+
+    // 3) barras do letterbox não contam como caixa nem como sprite.
+    // Alvo limpo (cor de clear) e janela pintada de preto: o que sobrar de preto é barra.
+    CHECK(r.begin_target(1280, 720));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    r.end_frame();
+    r.end_target();
+    r.begin_frame();
+    r.clear(eng::kBarColor);  // limpa a janela (framebuffer 0)
+    r.end_frame();
+    CHECK(r.blit_target(0, 0, 400, 400));  // deixa 87 px de barra em cima e embaixo
+    eng::ProbeResult blit = eng::medir_caixa(r, 0, 0, 400, 400);
+    CHECK(blit.caixa == 400 * 225);  // só a área do jogo
+    std::printf("  probe letterbox: caixa %lld px (esperado %d)\n", blit.caixa, 400 * 225);
+}
+
 }  // namespace
 
 int main() {
@@ -130,7 +185,7 @@ int main() {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
     SDL_Window* janela =
-        SDL_CreateWindow("gl tests", 320, 240, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        SDL_CreateWindow("gl tests", 512, 512, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
     if (!janela) {
         std::printf("SKIP: sem janela GL (%s)\n", SDL_GetError());
         SDL_Quit();
@@ -156,6 +211,7 @@ int main() {
 
     test_rotacao_no_framebuffer(*r);
     test_letterbox(*r);
+    test_probe_vazio_e_com_sprite(*r);
 
     r->shutdown();
     delete r;

@@ -23,6 +23,7 @@
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
+#include "editor/probe.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 
@@ -109,18 +110,27 @@ void painel_inspetor(Editor& ed) {
 
     char nome[128] = {};
     std::snprintf(nome, sizeof nome, "%s", ed.scene().name(id).c_str());
-    if (ImGui::InputText("nome", nome, sizeof nome)) ed.scene().set_name(id, nome);
+    if (ImGui::InputText("nome", nome, sizeof nome)) {
+        ed.scene().set_name(id, nome);
+        ed.mark_dirty();
+    }
     if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
 
     if (Transform2D* t = ed.scene().transform(id)) {
         float pos[2] = {t->pos.x, t->pos.y};
-        if (ImGui::DragFloat2("posicao", pos, 1.0f)) t->pos = Vec2(pos[0], pos[1]);
+        if (ImGui::DragFloat2("posicao", pos, 1.0f)) {
+            t->pos = Vec2(pos[0], pos[1]);
+            ed.mark_dirty();
+        }
         if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
         float tam[2] = {t->size.x, t->size.y};
-        if (ImGui::DragFloat2("tamanho", tam, 1.0f, 1.0f, 4096.0f)) t->size = Vec2(tam[0], tam[1]);
+        if (ImGui::DragFloat2("tamanho", tam, 1.0f, 1.0f, 4096.0f)) {
+            t->size = Vec2(tam[0], tam[1]);
+            ed.mark_dirty();
+        }
         if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
         // rotação em graus: o batch gira os 4 cantos no render (ver sprite_batch.cpp)
-        if (ImGui::DragFloat("rotacao (graus)", &t->rot, 0.5f, -360.0f, 360.0f)) {}
+        if (ImGui::DragFloat("rotacao (graus)", &t->rot, 0.5f, -360.0f, 360.0f)) ed.mark_dirty();
         if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
     }
 
@@ -134,12 +144,18 @@ void painel_inspetor(Editor& ed) {
         ed.commit_undo();
     }
     if (SpriteComp* sp = ed.scene().sprite(id)) {
-        if (ImGui::SliderInt("tile", &sp->tile, 0, 15)) sp->tile &= 15;
+        if (ImGui::SliderInt("tile", &sp->tile, 0, 15)) {
+            sp->tile &= 15;
+            ed.mark_dirty();
+        }
         if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
-        if (ImGui::SliderInt("layer", &sp->layer, 0, 8)) {}
+        if (ImGui::SliderInt("layer", &sp->layer, 0, 8)) ed.mark_dirty();
         if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
         float cor[4] = {sp->color.r, sp->color.g, sp->color.b, sp->color.a};
-        if (ImGui::ColorEdit4("cor", cor)) sp->color = Color{cor[0], cor[1], cor[2], cor[3]};
+        if (ImGui::ColorEdit4("cor", cor)) {
+            sp->color = Color{cor[0], cor[1], cor[2], cor[3]};
+            ed.mark_dirty();
+        }
         if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
         ImGui::TextDisabled("textura: %u", sp->texture);
     }
@@ -170,11 +186,18 @@ void painel_jogo(Editor& ed) {
     g_painel_jogo = PainelRect{pos.x, pos.y, tam.x, tam.y};
 
     if (ed.playing()) {
-        ImGui::Text("PLAY  |  %d x %d  |  alvo %d  |  ticks %lld", ed.pong().score_player(),
-                    ed.pong().score_ai(), ed.pong().target_score, ed.pong().ticks());
+        ImGui::Text("PLAY  |  %d x %d  |  alvo %d  |  ticks %lld%s", ed.pong().score_player(),
+                    ed.pong().score_ai(), ed.pong().target_score, ed.pong().ticks(),
+                    ed.dirty() ? "  |  (nao salvo)" : "");
+        bool ap = ed.autoplay();
+        if (ImGui::Checkbox("autoplay (o bot joga)", &ap)) ed.set_autoplay(ap);
+        ImGui::SameLine();
+        ImGui::TextDisabled(ed.autoplay() ? "bot na raquete esquerda"
+                                          : "teclado: setas ou W/S");
     } else {
-        ImGui::Text("EDICAO  |  %zu entidades  |  camera %.0f, %.0f", ed.scene().count(),
-                    ed.camera().position().x, ed.camera().position().y);
+        ImGui::Text("EDICAO  |  %zu entidades  |  camera %.0f, %.0f%s", ed.scene().count(),
+                    ed.camera().position().x, ed.camera().position().y,
+                    ed.dirty() ? "  |  (nao salvo)" : "");
     }
     ImGui::End();
     ImGui::PopStyleColor();
@@ -210,7 +233,8 @@ void barra_de_status(Editor& ed) {
     ImGui::SetNextWindowSize(ImVec2(1380, 80), ImGuiCond_FirstUseEver);
     ImGui::Begin("Status", nullptr, ImGuiWindowFlags_NoCollapse);
     ImGui::TextWrapped("%s", ed.status().c_str());
-    ImGui::TextDisabled("setas/AD movem a raquete no play | F5 play/para | Ctrl+S salva | Esc sai");
+    ImGui::TextDisabled("F5 play/para (no play: autoplay marcado ou setas/W-S) | Ctrl+S salva | "
+                        "Ctrl+Z/Ctrl+Y desfaz/refaz | Esc sai");
     ImGui::End();
 }
 
@@ -285,6 +309,7 @@ int run_editor(const EditorOptions& opts) {
 
     int frames = 0;
     long long cobertura = -1;
+    bool probe_reprovado = false;
     double ultimo = SDL_GetTicks() / 1000.0;
     bool rodando = true;
     while (rodando) {
@@ -357,15 +382,20 @@ int run_editor(const EditorOptions& opts) {
 
         // 1) fundo do frame inteiro (quase preto: é a cor das barras do letterbox)
         gl.viewport(0, 0, w, h);
-        gl.clear_color(0.02f, 0.02f, 0.02f, 1.0f);
+        gl.clear_color(kBarColor.r, kBarColor.g, kBarColor.b, 1.0f);  // cor das barras
         gl.clear(kGL_COLOR_BUFFER_BIT);
 
         // 2) mundo (cena ou Pong) num FBO de resolução própria e blit no painel
         if (g_painel_jogo.valido()) {
-            const int px = static_cast<int>(g_painel_jogo.x);
-            const int pw = static_cast<int>(g_painel_jogo.w);
-            const int ph = static_cast<int>(g_painel_jogo.h);
-            const int py = h - static_cast<int>(g_painel_jogo.y) - ph;  // GL tem y para cima
+            // O ImGui trabalha em points; glViewport/glScissor em pixels. Com escala != 1
+            // (alto DPI) o retângulo precisa ser multiplicado, senão o mundo sai deslocado.
+            const float esc = ImGui::GetMainViewport()->Size.x > 1.0f
+                                  ? static_cast<float>(w) / ImGui::GetMainViewport()->Size.x
+                                  : 1.0f;
+            const int px = static_cast<int>(g_painel_jogo.x * esc);
+            const int pw = static_cast<int>(g_painel_jogo.w * esc);
+            const int ph = static_cast<int>(g_painel_jogo.h * esc);
+            const int py = h - static_cast<int>(g_painel_jogo.y * esc) - ph;  // GL: y para cima
             if (renderer->begin_target(kGameW, kGameH)) {
                 editor.draw_world(*renderer, static_cast<float>(kGameW),
                                   static_cast<float>(kGameH));
@@ -375,38 +405,29 @@ int run_editor(const EditorOptions& opts) {
             gl.viewport(0, 0, w, h);
 
             if (opts.probe && (opts.frames <= 0 || frames == opts.frames - 1)) {
-                // Caixa do jogo medida por pixel: prova que a proporção foi mantida.
-                const std::size_t total = static_cast<std::size_t>(pw) * ph * 4;
-                std::vector<std::uint8_t> buf(total, 0);
-                if (renderer->read_region(px, py, pw, ph, buf.data())) {
-                    int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
-                    cobertura = 0;
-                    for (int yy = 0; yy < ph; ++yy) {
-                        for (int xx = 0; xx < pw; ++xx) {
-                            const std::size_t o = (static_cast<std::size_t>(yy) * pw + xx) * 4;
-                            if (buf[o] + buf[o + 1] + buf[o + 2] <= 24) continue;  // barra preta
-                            ++cobertura;
-                            if (xx < x0) x0 = xx;
-                            if (xx > x1) x1 = xx;
-                            if (yy < y0) y0 = yy;
-                            if (yy > y1) y1 = yy;
-                        }
-                    }
+                // A sonda mede DUAS coisas: a caixa do blit (retângulo) e os pixels de
+                // sprite (que saíram do clear do jogo). Só a segunda prova desenho.
+                const ProbeResult pr = medir_caixa(*renderer, px, py, pw, ph);
+                if (pr.leu) {
+                    cobertura = pr.sprites;
                     int brx = 0, bry = 0, brw = 0, brh = 0;
                     renderer->blit_rect(brx, bry, brw, brh);
-                    if (x1 >= x0) {
-                        const int mw = x1 - x0 + 1;
-                        const int mh = y1 - y0 + 1;
-                        const float razao = static_cast<float>(mw) / static_cast<float>(mh);
-                        ENG_INFO("editor",
-                                 "janela %dx%d | painel %dx%d | jogo medido %dx%d (proporcao "
-                                 "%.4f; alvo 16:9 = 1.7778) | barras %d px verticais | "
-                                 "blit %dx%d em (%d,%d) | cobertura %lld px",
-                                 w, h, pw, ph, mw, mh, razao, (ph - mh) / 2, brw, brh, brx,
-                                 bry, cobertura);
-                    }
+                    ENG_INFO("editor",
+                             "janela %dx%d | painel %dx%d | caixa %dx%d (proporcao %.4f; alvo "
+                             "16:9 = 1.7778) | barras %d px | SPRITES %lld px (%.2f%% da caixa) | "
+                             "blit %dx%d em (%d,%d)",
+                             w, h, pw, ph, pr.largura(), pr.altura(), pr.razao(),
+                             (ph - pr.altura()) / 2, pr.sprites, pr.fracao_sprites() * 100.0,
+                             brw, brh, brx, bry);
                     ENG_INFO("editor", "alvo do jogo: %dx%d (resolucao propria do FBO)", kGameW,
                              kGameH);
+                    if (!pr.tem_sprite()) {
+                        ENG_ERROR("editor",
+                                  "probe REPROVADO: a caixa do blit tem %lld px mas nenhum "
+                                  "sprite foi desenhado (contar caixa nao prova desenho)",
+                                  pr.caixa);
+                        probe_reprovado = true;
+                    }
                 }
             }
         }
@@ -416,7 +437,11 @@ int run_editor(const EditorOptions& opts) {
         SDL_GL_SwapWindow(janela);
 
         if (editor.playing()) {
-            editor.tick(dt > 0.0 && dt < 0.25 ? static_cast<float>(dt) : 1.0f / 60.0f);
+            // Teclado de verdade para a raquete (quando o autoplay está desmarcado).
+            const bool* teclas = SDL_GetKeyboardState(nullptr);
+            const float eixo = ((teclas[SDL_SCANCODE_W] || teclas[SDL_SCANCODE_UP]) ? 1.0f : 0.0f) -
+                               ((teclas[SDL_SCANCODE_S] || teclas[SDL_SCANCODE_DOWN]) ? 1.0f : 0.0f);
+            editor.tick(dt > 0.0 && dt < 0.25 ? static_cast<float>(dt) : 1.0f / 60.0f, eixo);
             if (opts.play_ticks > 0 && editor.pong().ticks() >= opts.play_ticks) {
                 editor.stop_play();
                 ENG_INFO("editor", "play parou no tick %lld (limite %d)", editor.pong().ticks(),
@@ -435,7 +460,7 @@ int run_editor(const EditorOptions& opts) {
 
     ENG_INFO("editor",
              "fim: %d frames | %zu entidades | play %s | %lld ticks de jogo | placar %d x %d | "
-             "cobertura %lld | %zu chamadas no ultimo frame",
+             "SPRITES %lld px | %d chamadas no ultimo frame",
              frames, editor.scene().count(), editor.playing() ? "ligado" : "parado",
              editor.pong().ticks(), editor.pong().score_player(), editor.pong().score_ai(),
              cobertura, renderer->stats().draw_calls);
@@ -443,6 +468,18 @@ int run_editor(const EditorOptions& opts) {
                 editor.scene().count(), editor.scene_path.c_str(), editor.pong().score_player(),
                 editor.pong().score_ai(), frames);
 
+    if (opts.probe && probe_reprovado) {
+        ENG_ERROR("editor", "saindo com 1: o probe nao achou sprite");
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        renderer->shutdown();
+        delete renderer;
+        SDL_GL_DestroyContext(gl_ctx);
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Núcleo + editor de estado (sem SDL/ImGui): é o que o binário de teste também compila.
 file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS
      src/core/*.cpp src/platform/*.cpp src/render/*.cpp src/game/*.cpp src/scene/*.cpp
-     src/editor/editor.cpp src/editor/undo.cpp)
+     src/editor/editor.cpp src/editor/undo.cpp src/editor/probe.cpp)
 
 # ImGui (docking) vendorizado: só entra no binário com janela.
 set(IMGUI_DIR third_party/imgui)

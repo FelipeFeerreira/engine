@@ -13,6 +13,7 @@
 #include "game/collision.h"
 #include "game/pong.h"
 #include "editor/editor.h"
+#include "editor/probe.h"
 #include "editor/undo.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
@@ -706,6 +707,89 @@ void test_undo() {
     CHECK(!pequena.undo(out, sel));  // e0 e e1 já caíram fora
 }
 
+// ---- correções da revisão 2 (21/11) ------------------------------------------
+
+void test_scene_json_limites() {
+    using namespace eng;
+    Scene s;
+    std::string err;
+
+    // 1) id acima do teto: recusa com mensagem, sem tentar alocar 547 MB
+    const std::string hostil = R"({"version":1,"entities":[{"id":5100000,"name":"x"}]})";
+    CHECK(!scene_from_json(s, hostil, &err));
+    CHECK(err.find("5100000") != std::string::npos);
+    CHECK(err.find("teto") != std::string::npos);
+    CHECK(s.count() == 0);  // a cena ficou vazia, não meio carregada
+
+    // o limite exato continua valendo
+    CHECK(scene_from_json(s, R"({"version":1,"entities":[{"id":1000000,"name":"beira"}]})", &err));
+    CHECK(s.count() == 1);
+
+    // 2) id repetido: nada some em silêncio; a segunda vira o próximo id livre
+    CHECK(scene_from_json(
+        s, R"({"version":1,"entities":[{"id":1,"name":"a"},{"id":2,"name":"b"},{"id":3,"name":"c"},{"id":3,"name":"d"}]})",
+        &err));
+    CHECK(s.count() == 4);
+    CHECK(s.name(3) == "c");       // quem ficou com o id do arquivo
+    CHECK(s.name(4) == "d");       // a repetida foi renumerada
+    CHECK(s.alive(4));
+
+    // 3) referência ao id repetido continua apontando o primeiro (determinístico)
+    CHECK(scene_from_json(
+        s, R"({"version":1,"entities":[{"id":1,"name":"pai"},{"id":1,"name":"outro"},{"id":5,"name":"filho","parent":1}]})",
+        &err));
+    CHECK(s.count() == 3);
+    CHECK(s.name(2) == "outro");
+    CHECK(s.parent(5) == 1);
+    CHECK(s.name(s.parent(5)) == "pai");
+}
+
+void test_probe_classificador() {
+    using namespace eng;
+    // fundo do jogo (0.05,0.06,0.09) -> 13,15,23: NÃO é sprite
+    const std::uint8_t fundo[3] = {13, 15, 23};
+    CHECK(!pixel_difere(fundo, kGameClearColor));
+    // barra preta é diferente do clear do jogo (é caixa, não sprite)
+    const std::uint8_t barra[3] = {0, 0, 0};
+    CHECK(pixel_difere(barra, kGameClearColor));
+    CHECK(!pixel_difere(barra, kBarColor));
+    // sprite branco e sprite escuro de estrela (0.25 -> 64) contam
+    const std::uint8_t branco[3] = {255, 255, 255};
+    CHECK(pixel_difere(branco, kGameClearColor));
+    const std::uint8_t estrela[3] = {64, 64, 74};
+    CHECK(pixel_difere(estrela, kGameClearColor));
+    // ruído de 4 níveis não conta (limiar 8)
+    const std::uint8_t ruido[3] = {17, 19, 27};
+    CHECK(!pixel_difere(ruido, kGameClearColor));
+    // cena vazia = sem sprite: a sonda não pode "passar" com caixa só
+    ProbeResult vazio;
+    CHECK(!vazio.tem_sprite());
+    vazio.leu = true;
+    vazio.caixa = 500;
+    CHECK(!vazio.tem_sprite());  // caixa sem sprite reprova
+    vazio.sprites = 10;
+    CHECK(vazio.tem_sprite());
+}
+
+void test_editor_dirty() {
+    using namespace eng;
+    Editor ed;
+    ed.set_atlas(make_demo_atlas(4, 4, 32));
+    ed.scene_path = "/tmp/opencode/editor-dirty.json";
+    ed.new_scene();
+    CHECK(ed.dirty());  // cena nova ainda não está no disco
+    CHECK(ed.save(nullptr));
+    CHECK(!ed.dirty());
+    // edição de campo (o que o inspetor faz) marca "nao salvo"
+    ed.mark_dirty();
+    CHECK(ed.dirty());
+    CHECK(ed.save(nullptr));
+    CHECK(!ed.dirty());
+    // e um commit de undo também marca
+    ed.commit_undo();
+    CHECK(ed.dirty());
+}
+
 }  // namespace
 
 int main() {
@@ -729,6 +813,9 @@ int main() {
     test_editor_estado();
     test_sprite_rotacao();
     test_undo();
+    test_scene_json_limites();
+    test_probe_classificador();
+    test_editor_dirty();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
