@@ -338,11 +338,10 @@ GltfCena load_gltf(const std::string& path) {
         return cena;
     }
 
-    // Cores dos materiais (baseColorFactor; textura é ignorada).
+    // Cores dos materiais (baseColorFactor; a textura é lida logo abaixo e multiplicada).
     std::vector<Color> cores_material;
     std::vector<std::string> nomes_material;
     if (doc.contains("materials") && doc["materials"].is_array()) {
-        bool com_textura = false;
         for (const auto& m : doc["materials"]) {
             Color cor{1.0f, 1.0f, 1.0f, 1.0f};
             if (m.contains("pbrMetallicRoughness") &&
@@ -352,17 +351,9 @@ GltfCena load_gltf(const std::string& path) {
                     cor = Color{f[0].get<float>(), f[1].get<float>(), f[2].get<float>(),
                                 f.size() >= 4 ? f[3].get<float>() : 1.0f};
                 }
-                if (m["pbrMetallicRoughness"].contains("baseColorTexture")) com_textura = true;
-            }
-            if (m.contains("pbrMetallicRoughness") &&
-                m["pbrMetallicRoughness"].contains("baseColorTexture")) {
-                com_textura = true;
             }
             cores_material.push_back(cor);
             nomes_material.push_back(m.value("name", std::string("")));
-        }
-        if (com_textura) {
-            cena.avisos += "textura de material ignorada (uso so a cor); ";
         }
     }
 
