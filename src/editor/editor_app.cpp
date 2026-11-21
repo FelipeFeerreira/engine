@@ -60,6 +60,9 @@ struct Gl {
     }
 };
 constexpr unsigned int kGL_SCISSOR_TEST = 0x0C11;
+// Resolução interna do jogo: independente do tamanho do painel (é o ponto do FBO).
+constexpr int kGameW = 1280;
+constexpr int kGameH = 720;
 constexpr unsigned int kGL_COLOR_BUFFER_BIT = 0x00004000;
 
 struct PainelRect {
@@ -72,6 +75,8 @@ bool g_quer_sair = false;
 bool g_salvar_pedido = false;
 bool g_novo_pedido = false;
 bool g_toggle_play = false;
+bool g_undo_pedido = false;
+bool g_redo_pedido = false;
 
 void painel_hierarquia(Editor& ed) {
     ImGui::Begin("Hierarquia");
@@ -105,19 +110,18 @@ void painel_inspetor(Editor& ed) {
     char nome[128] = {};
     std::snprintf(nome, sizeof nome, "%s", ed.scene().name(id).c_str());
     if (ImGui::InputText("nome", nome, sizeof nome)) ed.scene().set_name(id, nome);
+    if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
 
     if (Transform2D* t = ed.scene().transform(id)) {
         float pos[2] = {t->pos.x, t->pos.y};
-        if (ImGui::DragFloat2("posicao", pos, 1.0f)) {
-            t->pos = Vec2(pos[0], pos[1]);
-        }
+        if (ImGui::DragFloat2("posicao", pos, 1.0f)) t->pos = Vec2(pos[0], pos[1]);
+        if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
         float tam[2] = {t->size.x, t->size.y};
-        if (ImGui::DragFloat2("tamanho", tam, 1.0f, 1.0f, 4096.0f)) {
-            t->size = Vec2(tam[0], tam[1]);
-        }
-        if (ImGui::DragFloat("rotacao", &t->rot, 0.5f, -360.0f, 360.0f)) {
-            // render ainda não gira (v1): o valor fica guardado e serializado
-        }
+        if (ImGui::DragFloat2("tamanho", tam, 1.0f, 1.0f, 4096.0f)) t->size = Vec2(tam[0], tam[1]);
+        if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
+        // rotação em graus: o batch gira os 4 cantos no render (ver sprite_batch.cpp)
+        if (ImGui::DragFloat("rotacao (graus)", &t->rot, 0.5f, -360.0f, 360.0f)) {}
+        if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
     }
 
     bool tem_sprite = ed.scene().has_sprite(id);
@@ -127,14 +131,16 @@ void painel_inspetor(Editor& ed) {
         } else {
             ed.scene().remove_sprite(id);
         }
+        ed.commit_undo();
     }
     if (SpriteComp* sp = ed.scene().sprite(id)) {
         if (ImGui::SliderInt("tile", &sp->tile, 0, 15)) sp->tile &= 15;
-        ImGui::SliderInt("layer", &sp->layer, 0, 8);
+        if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
+        if (ImGui::SliderInt("layer", &sp->layer, 0, 8)) {}
+        if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
         float cor[4] = {sp->color.r, sp->color.g, sp->color.b, sp->color.a};
-        if (ImGui::ColorEdit4("cor", cor)) {
-            sp->color = Color{cor[0], cor[1], cor[2], cor[3]};
-        }
+        if (ImGui::ColorEdit4("cor", cor)) sp->color = Color{cor[0], cor[1], cor[2], cor[3]};
+        if (ImGui::IsItemDeactivatedAfterEdit()) ed.commit_undo();
         ImGui::TextDisabled("textura: %u", sp->texture);
     }
 
@@ -152,8 +158,10 @@ void painel_inspetor(Editor& ed) {
 }
 
 void painel_jogo(Editor& ed) {
-    ImGui::SetNextWindowPos(ImVec2(320, 40), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(760, 680), ImGuiCond_FirstUseEver);
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->Size.x * 0.22f, 40.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(vp->Size.x * 0.56f, vp->Size.y - 140.0f),
+                             ImGuiCond_FirstUseEver);
     // Sem fundo: o mundo é desenhado antes e aparece por baixo do painel.
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::Begin("Jogo", nullptr, ImGuiWindowFlags_NoBackground);
@@ -178,6 +186,14 @@ void barra_de_menu(Editor& ed) {
         if (ImGui::MenuItem("Nova cena", "Ctrl+N")) g_novo_pedido = true;
         if (ImGui::MenuItem("Salvar", "Ctrl+S")) g_salvar_pedido = true;
         if (ImGui::MenuItem("Sair", "Esc")) g_quer_sair = true;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Editar")) {
+        if (ImGui::MenuItem("Desfazer", "Ctrl+Z", false, ed.undo_count() > 0)) g_undo_pedido = true;
+        if (ImGui::MenuItem("Refazer", "Ctrl+Y", false, ed.redo_count() > 0)) g_redo_pedido = true;
+        ImGui::Separator();
+        ImGui::TextDisabled("pilha: %zu para desfazer, %zu para refazer", ed.undo_count(),
+                            ed.redo_count());
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Play")) {
@@ -257,7 +273,7 @@ int run_editor(const EditorOptions& opts) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    io.IniFilename = "assets/editor_layout.ini";
+    io.IniFilename = opts.probe ? nullptr : "assets/editor_layout.ini";
     ImGui::StyleColorsDark();
     ImGui_ImplSDL3_InitForOpenGL(janela, gl_ctx);
     ImGui_ImplOpenGL3_Init("#version 460");
@@ -282,6 +298,14 @@ int run_editor(const EditorOptions& opts) {
                 if (ev.key.key == SDLK_F5) g_toggle_play = true;
                 if (ev.key.key == SDLK_S && ctrl) g_salvar_pedido = true;
                 if (ev.key.key == SDLK_N && ctrl) g_novo_pedido = true;
+                if (ev.key.key == SDLK_Z && ctrl) {
+                    if ((ev.key.mod & SDL_KMOD_SHIFT) != 0) {
+                        g_redo_pedido = true;
+                    } else {
+                        g_undo_pedido = true;
+                    }
+                }
+                if (ev.key.key == SDLK_Y && ctrl) g_redo_pedido = true;
             }
         }
 
@@ -320,40 +344,71 @@ int run_editor(const EditorOptions& opts) {
             g_salvar_pedido = false;
             editor.save(nullptr);
         }
+        if (g_undo_pedido) {
+            g_undo_pedido = false;
+            editor.undo();
+        }
+        if (g_redo_pedido) {
+            g_redo_pedido = false;
+            editor.redo();
+        }
 
         ImGui::Render();
 
-        // 1) fundo do frame inteiro
+        // 1) fundo do frame inteiro (quase preto: é a cor das barras do letterbox)
         gl.viewport(0, 0, w, h);
-        gl.clear_color(0.10f, 0.11f, 0.13f, 1.0f);
+        gl.clear_color(0.02f, 0.02f, 0.02f, 1.0f);
         gl.clear(kGL_COLOR_BUFFER_BIT);
 
-        // 2) mundo (cena ou Pong) recortado no painel "Jogo"
+        // 2) mundo (cena ou Pong) num FBO de resolução própria e blit no painel
         if (g_painel_jogo.valido()) {
             const int px = static_cast<int>(g_painel_jogo.x);
             const int pw = static_cast<int>(g_painel_jogo.w);
             const int ph = static_cast<int>(g_painel_jogo.h);
             const int py = h - static_cast<int>(g_painel_jogo.y) - ph;  // GL tem y para cima
-            gl.viewport(px, py, pw, ph);
-            gl.enable(kGL_SCISSOR_TEST);
-            gl.scissor(px, py, pw, ph);
-            editor.draw_world(*renderer, static_cast<float>(pw), static_cast<float>(ph));
+            if (renderer->begin_target(kGameW, kGameH)) {
+                editor.draw_world(*renderer, static_cast<float>(kGameW),
+                                  static_cast<float>(kGameH));
+                renderer->end_target();
+            }
+            renderer->blit_target(px, py, pw, ph);
+            gl.viewport(0, 0, w, h);
 
             if (opts.probe && (opts.frames <= 0 || frames == opts.frames - 1)) {
-                // Prova de que o mundo foi para a tela: pixels diferentes do clear.
+                // Caixa do jogo medida por pixel: prova que a proporção foi mantida.
                 const std::size_t total = static_cast<std::size_t>(pw) * ph * 4;
-                std::vector<std::uint8_t> px_buf(total, 0);
-                if (renderer->read_region(px, py, pw, ph, px_buf.data())) {
+                std::vector<std::uint8_t> buf(total, 0);
+                if (renderer->read_region(px, py, pw, ph, buf.data())) {
+                    int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
                     cobertura = 0;
-                    for (std::size_t i = 0; i < total; i += 4) {
-                        if (px_buf[i] + px_buf[i + 1] + px_buf[i + 2] > 24) ++cobertura;
+                    for (int yy = 0; yy < ph; ++yy) {
+                        for (int xx = 0; xx < pw; ++xx) {
+                            const std::size_t o = (static_cast<std::size_t>(yy) * pw + xx) * 4;
+                            if (buf[o] + buf[o + 1] + buf[o + 2] <= 24) continue;  // barra preta
+                            ++cobertura;
+                            if (xx < x0) x0 = xx;
+                            if (xx > x1) x1 = xx;
+                            if (yy < y0) y0 = yy;
+                            if (yy > y1) y1 = yy;
+                        }
                     }
-                    ENG_INFO("editor", "painel do jogo: %dx%d, %lld px desenhados", pw, ph,
-                             cobertura);
+                    int brx = 0, bry = 0, brw = 0, brh = 0;
+                    renderer->blit_rect(brx, bry, brw, brh);
+                    if (x1 >= x0) {
+                        const int mw = x1 - x0 + 1;
+                        const int mh = y1 - y0 + 1;
+                        const float razao = static_cast<float>(mw) / static_cast<float>(mh);
+                        ENG_INFO("editor",
+                                 "janela %dx%d | painel %dx%d | jogo medido %dx%d (proporcao "
+                                 "%.4f; alvo 16:9 = 1.7778) | barras %d px verticais | "
+                                 "blit %dx%d em (%d,%d) | cobertura %lld px",
+                                 w, h, pw, ph, mw, mh, razao, (ph - mh) / 2, brw, brh, brx,
+                                 bry, cobertura);
+                    }
+                    ENG_INFO("editor", "alvo do jogo: %dx%d (resolucao propria do FBO)", kGameW,
+                             kGameH);
                 }
             }
-            gl.disable(kGL_SCISSOR_TEST);
-            gl.viewport(0, 0, w, h);
         }
 
         // 3) ImGui por cima

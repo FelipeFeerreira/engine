@@ -20,6 +20,7 @@ bool Editor::load_or_default(const std::string& path) {
         status_ = "cena carregada: " + path + " (" + std::to_string(scene_.count()) + " entidades)";
         dirty_ = false;
         selected_ = scene_.count() > 0 ? scene_.id_at(0) : kNoEntity;
+        reset_undo();
         return true;
     }
     new_scene();
@@ -32,6 +33,46 @@ void Editor::new_scene() {
     selected_ = kNoEntity;
     playing_ = false;
     dirty_ = true;
+    reset_undo();
+}
+
+void Editor::reset_undo() { undo_.reset(scene_to_json(scene_), selected_); }
+
+void Editor::commit_undo() { undo_.commit(scene_to_json(scene_), selected_); }
+
+bool Editor::undo() {
+    std::string estado;
+    EntityId sel = kNoEntity;
+    if (!undo_.undo(estado, sel)) {
+        status_ = "nada para desfazer";
+        return false;
+    }
+    if (!scene_from_json(scene_, estado)) {
+        status_ = "estado do undo invalido";
+        return false;
+    }
+    selected_ = scene_.alive(sel) ? sel : kNoEntity;
+    dirty_ = true;
+    status_ = "desfeito (" + std::to_string(undo_.undo_count()) + " restantes)";
+    ENG_INFO("editor", "undo: %zu restantes, %zu redo", undo_.undo_count(), undo_.redo_count());
+    return true;
+}
+
+bool Editor::redo() {
+    std::string estado;
+    EntityId sel = kNoEntity;
+    if (!undo_.redo(estado, sel)) {
+        status_ = "nada para refazer";
+        return false;
+    }
+    if (!scene_from_json(scene_, estado)) {
+        status_ = "estado do redo invalido";
+        return false;
+    }
+    selected_ = scene_.alive(sel) ? sel : kNoEntity;
+    dirty_ = true;
+    status_ = "refeito (" + std::to_string(undo_.redo_count()) + " restantes)";
+    return true;
 }
 
 bool Editor::save(std::string* err) {
@@ -72,6 +113,7 @@ EntityId Editor::create_entity(const char* base_name) {
     sp->color = Color{1.0f, 1.0f, 1.0f, 1.0f};
     selected_ = id;
     dirty_ = true;
+    commit_undo();
     status_ = "entidade criada: " + nome;
     return id;
 }
@@ -82,6 +124,7 @@ bool Editor::delete_selected() {
     if (!scene_.destroy(selected_)) return false;
     selected_ = kNoEntity;
     dirty_ = true;
+    commit_undo();
     status_ = "entidade apagada: " + nome;
     return true;
 }
@@ -137,6 +180,7 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
             s.color = sp->color;
             s.layer = sp->layer;
             s.texture = sp->texture;
+            s.rot = t->rot;  // o inspetor edita, o render agora gira
             r.draw_sprite(s);
         }
     }

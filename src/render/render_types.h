@@ -34,6 +34,7 @@ struct Sprite {
     Color color;
     int layer = 0;                 // menor desenha antes
     TextureId texture = kTextureDefault;
+    float rot = 0.0f;              // graus, anti-horário, em volta do centro do rect
 };
 
 // Números do último frame. draw_calls é contado no ponto da chamada de desenho

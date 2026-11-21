@@ -38,6 +38,8 @@ struct Args {
     bool editor_save = false;
     bool editor_probe = false;
     std::string editor_scene = "assets/scenes/demo.json";
+    int editor_w = 1400;
+    int editor_h = 860;
     bool game_headless = false;
     bool game_to_end = false;
     long long game_ticks = 600;
@@ -77,6 +79,12 @@ Args parse_args(int argc, char** argv) {
             a.editor_save = true;
         } else if (std::strcmp(t, "--probe") == 0) {
             a.editor_probe = true;
+        } else if (std::strcmp(t, "--size") == 0 && i + 1 < argc) {
+            int lw = 0, lh = 0;
+            if (std::sscanf(argv[++i], "%dx%d", &lw, &lh) == 2 && lw > 320 && lh > 240) {
+                a.editor_w = lw;
+                a.editor_h = lh;
+            }
         } else if (std::strcmp(t, "--scene") == 0 && i + 1 < argc) {
             a.editor_scene = argv[++i];
         } else if (std::strcmp(t, "--frames") == 0 && i + 1 < argc) {
@@ -150,6 +158,8 @@ int main(int argc, char** argv) {
         opts.save_and_exit = args.editor_save;
         opts.probe = args.editor_probe;
         opts.scene_path = args.editor_scene;
+        opts.width = args.editor_w;
+        opts.height = args.editor_h;
         const int rc = eng::run_editor(opts);
         eng::log_close();
         return rc;

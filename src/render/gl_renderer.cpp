@@ -11,6 +11,7 @@
 
 #include <GL/glcorearb.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -139,6 +140,9 @@ public:
         if (vao_) glDeleteVertexArrays(1, &vao_);
         if (ebo_) glDeleteBuffers(1, &ebo_);
         if (vbo_) glDeleteBuffers(1, &vbo_);
+        if (target_fbo_) glDeleteFramebuffers(1, &target_fbo_);
+        if (target_tex_) glDeleteTextures(1, &target_tex_);
+        target_fbo_ = target_tex_ = 0;
         for (auto& kv : textures_) {
             if (kv.second) glDeleteTextures(1, &kv.second);
         }
@@ -205,6 +209,83 @@ public:
 
     const DrawStats& stats() const override { return stats_; }
     const char* name() const override { return "gl46"; }
+
+    // Alvo offscreen: o jogo tem resolução própria e o painel recebe um blit com
+    // letterbox (proporção preservada, sem esticar quando a janela muda).
+    bool begin_target(int w, int h) override {
+        if (w <= 0 || h <= 0) return false;
+        if (!target_fbo_ || w != target_w_ || h != target_h_) {
+            if (target_fbo_) glDeleteFramebuffers(1, &target_fbo_);
+            if (target_tex_) glDeleteTextures(1, &target_tex_);
+            target_fbo_ = target_tex_ = 0;
+            glCreateTextures(GL_TEXTURE_2D, 1, &target_tex_);
+            glTextureStorage2D(target_tex_, 1, GL_RGBA8, w, h);
+            glTextureParameteri(target_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTextureParameteri(target_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glCreateFramebuffers(1, &target_fbo_);
+            glNamedFramebufferTexture(target_fbo_, GL_COLOR_ATTACHMENT0, target_tex_, 0);
+            const GLenum ok = glCheckNamedFramebufferStatus(target_fbo_, GL_FRAMEBUFFER);
+            if (ok != GL_FRAMEBUFFER_COMPLETE) {
+                ENG_ERROR("render", "FBO incompleto (0x%x) com %dx%d", ok, w, h);
+                glDeleteFramebuffers(1, &target_fbo_);
+                glDeleteTextures(1, &target_tex_);
+                target_fbo_ = target_tex_ = 0;
+                return false;
+            }
+            target_w_ = w;
+            target_h_ = h;
+            ENG_INFO("render", "alvo offscreen: %dx%d", w, h);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, target_fbo_);
+        glViewport(0, 0, w, h);
+        target_active_ = true;
+        return true;
+    }
+
+    void end_target() override {
+        if (!target_active_) return;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        target_active_ = false;
+    }
+
+    bool blit_target(int x, int y, int w, int h) override {
+        if (!target_fbo_ || w <= 0 || h <= 0) return false;
+        // Letterbox: cabe o alvo dentro do painel mantendo a proporção; o resto fica preto.
+        const float escala = std::fmin(static_cast<float>(w) / static_cast<float>(target_w_),
+                                       static_cast<float>(h) / static_cast<float>(target_h_));
+        const int dw = static_cast<int>(std::lround(target_w_ * escala));
+        const int dh = static_cast<int>(std::lround(target_h_ * escala));
+        const int dx = x + (w - dw) / 2;
+        const int dy = y + (h - dh) / 2;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, target_fbo_);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(0, 0, target_w_, target_h_, dx, dy, dx + dw, dy + dh,
+                          GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        blit_x_ = dx;
+        blit_y_ = dy;
+        blit_w_ = dw;
+        blit_h_ = dh;
+        blit_aspect_ = dh > 0 ? static_cast<float>(dw) / static_cast<float>(dh) : 0.0f;
+        return true;
+    }
+
+    bool blit_rect(int& x, int& y, int& w, int& h) const override {
+        if (blit_w_ <= 0) return false;
+        x = blit_x_;
+        y = blit_y_;
+        w = blit_w_;
+        h = blit_h_;
+        return true;
+    }
+
+    float blit_aspect() const override { return blit_aspect_; }
+
+    void target_size(int& w, int& h) const override {
+        w = target_w_;
+        h = target_h_;
+    }
 
     bool read_pixel(int x, int y, std::uint8_t rgba[4]) override {
         if (program_ == 0 || !rgba) return false;  // renderer sem init não tem o que ler
@@ -310,6 +391,16 @@ private:
     GLuint atlas_tex_ = 0;
     GLuint primitives_query_ = 0;
     std::unordered_map<TextureId, GLuint> textures_;
+    GLuint target_fbo_ = 0;
+    GLuint target_tex_ = 0;
+    int target_w_ = 0;
+    int target_h_ = 0;
+    int blit_x_ = 0;
+    int blit_y_ = 0;
+    int blit_w_ = 0;
+    int blit_h_ = 0;
+    float blit_aspect_ = 0.0f;
+    bool target_active_ = false;
     TextureId next_texture_ = 1;
     GLint u_view_proj_ = -1;
     GLint u_tex_ = -1;

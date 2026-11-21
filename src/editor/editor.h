@@ -8,6 +8,7 @@
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/camera2d.h"
+#include "editor/undo.h"
 #include "scene/scene.h"
 
 namespace eng {
@@ -49,6 +50,14 @@ public:
     const PongWorld& pong() const { return pong_; }
     Camera2D& camera() { return camera_; }
 
+    // Undo/redo: instantâneo do JSON da cena, com limite de passos.
+    void commit_undo();
+    void reset_undo();
+    bool undo();
+    bool redo();
+    std::size_t undo_count() const { return undo_.undo_count(); }
+    std::size_t redo_count() const { return undo_.redo_count(); }
+
     const std::string& status() const { return status_; }
     void set_status(std::string s) { status_ = std::move(s); }
     bool dirty() const { return dirty_; }
@@ -65,6 +74,7 @@ private:
     bool playing_ = false;
     bool dirty_ = false;
     std::string status_;
+    UndoStack undo_{64};
 };
 
 // Entrada do modo editor (SDL3 + ImGui). Definida em editor_app.cpp.

@@ -35,6 +35,26 @@ public:
     // mede o ganho do batch com a mesma geometria e a mesma cena.
     virtual void set_batch_enabled(bool on) { (void)on; }
 
+    // Alvo offscreen de resolução própria (FBO no backend GL). begin_target troca o
+    // destino do desenho para uma textura w x h; blit_target copia essa textura para a
+    // janela mantendo a proporção (letterbox). Devolve false se o backend não tem alvo.
+    virtual bool begin_target(int w, int h) {
+        (void)w; (void)h;
+        return false;
+    }
+    virtual void end_target() {}
+    virtual bool blit_target(int x, int y, int w, int h) {
+        (void)x; (void)y; (void)w; (void)h;
+        return false;
+    }
+    // Retângulo (em pixels da janela) que o último blit_target usou, e a proporção real.
+    virtual bool blit_rect(int& x, int& y, int& w, int& h) const {
+        (void)x; (void)y; (void)w; (void)h;
+        return false;
+    }
+    virtual float blit_aspect() const { return 0.0f; }
+    virtual void target_size(int& w, int& h) const { w = 0; h = 0; }
+
     // Sobe uma imagem RGBA8 (de load_image ou do atlas procedural) e devolve o id que
     // os sprites usam em `texture`. Backends sem GPU devolvem só um id.
     virtual TextureId create_texture(int w, int h, const std::uint8_t* rgba) {

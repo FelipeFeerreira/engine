@@ -13,6 +13,7 @@
 #include "game/collision.h"
 #include "game/pong.h"
 #include "editor/editor.h"
+#include "editor/undo.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/camera2d.h"
@@ -568,6 +569,143 @@ void test_pong_bounce_side() {
     CHECK(rebotes_vistos > 10);
     CHECK(errados == 0);
 }
+// ---- M3b: rotação no batch e pilha de undo ------------------------------------
+
+void test_sprite_rotacao() {
+    using namespace eng;
+    // Sprite de 80x20 no centro, girado 90 graus: a caixa vira 20x80.
+    SpriteBatch b;
+    b.begin();
+    Sprite s;
+    s.rect = Rect{0.0f, 0.0f, 80.0f, 20.0f};
+    s.uv = UvRect{0.0f, 0.0f, 1.0f, 1.0f};
+    s.rot = 90.0f;
+    b.submit(s);
+    b.end();
+    CHECK(b.vertices().size() == 4);
+    // canto (-40,-10) gira para (10,-40)
+    CHECK_NEAR(b.vertices()[0].x, 10.0f, 1e-3f);
+    CHECK_NEAR(b.vertices()[0].y, -40.0f, 1e-3f);
+    // canto (40,-10) gira para (10,40)
+    CHECK_NEAR(b.vertices()[1].x, 10.0f, 1e-3f);
+    CHECK_NEAR(b.vertices()[1].y, 40.0f, 1e-3f);
+    // a UV não gira junto (o que gira é a posição)
+    CHECK_NEAR(b.vertices()[0].u, 0.0f, 1e-6f);
+    CHECK_NEAR(b.vertices()[0].v, 1.0f, 1e-6f);
+
+    // rotação 0 continua exata (caminho rápido)
+    SpriteBatch z;
+    z.begin();
+    Sprite p;
+    p.rect = Rect{0.0f, 0.0f, 80.0f, 20.0f};
+    z.submit(p);
+    z.end();
+    CHECK_NEAR(z.vertices()[0].x, -40.0f, 1e-6f);
+    CHECK_NEAR(z.vertices()[0].y, -10.0f, 1e-6f);
+
+    // 180 graus troca o sinal dos dois eixos
+    SpriteBatch h;
+    h.begin();
+    Sprite q;
+    q.rect = Rect{0.0f, 0.0f, 80.0f, 20.0f};
+    q.rot = 180.0f;
+    h.submit(q);
+    h.end();
+    CHECK_NEAR(h.vertices()[0].x, 40.0f, 1e-3f);
+    CHECK_NEAR(h.vertices()[0].y, 10.0f, 1e-3f);
+}
+
+void test_undo() {
+    using namespace eng;
+    // Cena de trabalho: 2 entidades.
+    Scene cena = make_default_scene();
+    const std::string estado0 = scene_to_json(cena);
+
+    UndoStack pilha(8);
+    pilha.reset(estado0);
+
+    // 1) criar: desfazer volta ao JSON anterior byte-idêntico
+    const EntityId nova = cena.create("nova");
+    const std::string estado1 = scene_to_json(cena);
+    CHECK(pilha.commit(estado1));
+    std::string out;
+    EntityId sel = kNoEntity;
+    CHECK(pilha.undo(out, sel));
+    CHECK(out == estado0);
+    CHECK(pilha.redo(out, sel));
+    CHECK(out == estado1);
+
+    // 2) apagar
+    cena.destroy(nova);
+    const std::string estado2 = scene_to_json(cena);
+    CHECK(estado2 == estado0);  // criou e apagou = volta ao começo
+    CHECK(pilha.commit(estado2));
+    CHECK(pilha.undo(out, sel));
+    CHECK(out == estado1);
+
+    // 3) mudar campo (mover uma entidade)
+    pilha.clear();
+    pilha.reset(estado0);
+    cena = make_default_scene();
+    Scene outra = cena;
+    if (Transform2D* t = outra.transform(1)) {
+        t->pos = Vec2(77.0f, -33.0f);
+        t->rot = 45.0f;
+    }
+    const std::string movida = scene_to_json(outra);
+    CHECK(movida != estado0);
+    CHECK(pilha.commit(movida));
+    CHECK(pilha.undo(out, sel));
+    CHECK(out == estado0);
+
+    // 4) três estados, dois undos, dois redos
+    pilha.clear();
+    pilha.reset(estado0);
+    Scene passo1 = make_default_scene();
+    passo1.create("p1");
+    const std::string e1 = scene_to_json(passo1);
+    Scene passo2 = make_default_scene();
+    passo2.create("p1");
+    passo2.create("p2");
+    const std::string e2 = scene_to_json(passo2);
+    CHECK(pilha.commit(e1));
+    CHECK(pilha.commit(e2));
+    CHECK(pilha.undo(out, sel));
+    CHECK(out == e1);
+    CHECK(pilha.undo(out, sel));
+    CHECK(out == estado0);
+    CHECK(!pilha.undo(out, sel));  // não há mais o que desfazer
+    CHECK(pilha.redo(out, sel));
+    CHECK(out == e1);
+    CHECK(pilha.redo(out, sel));
+    CHECK(out == e2);
+
+    // 5) editar depois de desfazer joga o redo fora
+    CHECK(pilha.undo(out, sel));  // volta para e1, redo = [e2]
+    CHECK(pilha.redo_count() == 1);
+    CHECK(pilha.commit(movida));
+    CHECK(pilha.redo_count() == 0);
+    CHECK(!pilha.redo(out, sel));
+
+    // 6) commit com JSON igual não empilha
+    const std::size_t antes = pilha.undo_count();
+    CHECK(!pilha.commit(movida));
+    CHECK(pilha.undo_count() == antes);
+
+    // 7) limite da pilha: commit além do limite descarta o mais antigo
+    UndoStack pequena(3);
+    pequena.reset("e0");
+    for (int i = 1; i <= 5; ++i) pequena.commit("e" + std::to_string(i));
+    CHECK(pequena.undo_count() == 3);
+    CHECK(pequena.undo(out, sel));
+    CHECK(out == "e4");
+    CHECK(pequena.undo(out, sel));
+    CHECK(out == "e3");
+    CHECK(pequena.undo(out, sel));
+    CHECK(out == "e2");
+    CHECK(!pequena.undo(out, sel));  // e0 e e1 já caíram fora
+}
+
 }  // namespace
 
 int main() {
@@ -589,6 +727,8 @@ int main() {
     test_scene_json_roundtrip();
     test_scene_json_tolerancia();
     test_editor_estado();
+    test_sprite_rotacao();
+    test_undo();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

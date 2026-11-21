@@ -1,6 +1,7 @@
 #include "render/sprite_batch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace eng {
@@ -82,10 +83,27 @@ void SpriteBatch::end() {
 
         const std::uint32_t base = static_cast<std::uint32_t>(vertices_.size());
         // y para cima no mundo: o vértice de cima (y1) leva o v0 da textura.
-        vertices_.push_back(SpriteVertex{x0, y0, s.uv.u0, s.uv.v1, s.color.r, s.color.g, s.color.b, s.color.a});
-        vertices_.push_back(SpriteVertex{x1, y0, s.uv.u1, s.uv.v1, s.color.r, s.color.g, s.color.b, s.color.a});
-        vertices_.push_back(SpriteVertex{x1, y1, s.uv.u1, s.uv.v0, s.color.r, s.color.g, s.color.b, s.color.a});
-        vertices_.push_back(SpriteVertex{x0, y1, s.uv.u0, s.uv.v0, s.color.r, s.color.g, s.color.b, s.color.a});
+        // Rotação é feita nos 4 cantos (CPU): o shader continua sem matriz por sprite.
+        if (s.rot == 0.0f) {
+            vertices_.push_back(SpriteVertex{x0, y0, s.uv.u0, s.uv.v1, s.color.r, s.color.g, s.color.b, s.color.a});
+            vertices_.push_back(SpriteVertex{x1, y0, s.uv.u1, s.uv.v1, s.color.r, s.color.g, s.color.b, s.color.a});
+            vertices_.push_back(SpriteVertex{x1, y1, s.uv.u1, s.uv.v0, s.color.r, s.color.g, s.color.b, s.color.a});
+            vertices_.push_back(SpriteVertex{x0, y1, s.uv.u0, s.uv.v0, s.color.r, s.color.g, s.color.b, s.color.a});
+        } else {
+            const float rad = s.rot * 0.01745329252f;
+            const float c = std::cos(rad), sn = std::sin(rad);
+            const auto por = [&](float dx, float dy, float u, float v) {
+                // gira em volta do centro: (dx,dy) é o canto relativo ao centro
+                const float rx = dx * c - dy * sn;
+                const float ry = dx * sn + dy * c;
+                vertices_.push_back(SpriteVertex{s.rect.x + rx, s.rect.y + ry, u, v, s.color.r,
+                                                 s.color.g, s.color.b, s.color.a});
+            };
+            por(-hw, -hh, s.uv.u0, s.uv.v1);
+            por(hw, -hh, s.uv.u1, s.uv.v1);
+            por(hw, hh, s.uv.u1, s.uv.v0);
+            por(-hw, hh, s.uv.u0, s.uv.v0);
+        }
 
         indices_.push_back(base + 0);
         indices_.push_back(base + 1);
