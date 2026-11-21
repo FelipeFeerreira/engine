@@ -10,10 +10,12 @@ Roda **com janela** neste PC: SDL3 + OpenGL 4.6 Core (Mesa 26.0.8, Intel UHD 630
 
 ```sh
 make                     # build/engine e build/engine_tests
-make test                # 100 checagens (núcleo + render)
+make test                # 114 checagens (núcleo + render + jogo)
 make run                 # 600 frames headless -> logs/frame.csv e logs/engine.log
 ./build/engine window 300   # janela real (ESC fecha), com CSV de frame
 ./build/engine window sprites 10000 60   # demonstração do batch (--naive compara)
+./build/engine game                  # o P1: Pong jogável (ESC fecha)
+./build/engine game --headless 6000 --to-end   # partida inteira, resultado determinístico
 ./build/engine crash     # prova o handler de crash: logs/crash.log com backtrace
 ```
 
@@ -50,9 +52,12 @@ Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificá
 | 6.000 frames | 6.000 ticks, **0 passos descartados**, max 5,46 µs |
 | Teto do loop (3 s de trava, teto 5) | 5 passos executados, 175 descartados, sem espiral (teste `test_loop_cap`) |
 | Arena | 100 mil alocações de 32 B em 8 MB, OOM devolve `nullptr` |
-| Testes | **100/100** (M1 núcleo + render) |
+| Testes | **114/114** (M1 núcleo + render + jogo) |
 
 | **10.000 sprites em 1 chamada** | **4,47 ms**/frame sem vsync (batch) x **70,87 ms** em 10.000 chamadas (`--naive`) — mesmos 776.216 px |
+
+| **Jogo (Pong) na janela** | **1 chamada**, **16,72 ms**/frame, 237 sprites |
+| Partida completa headless | 5 pontos em **5.049 ticks**, 1 chamada/frame |
 
 ## Estrutura
 
@@ -61,7 +66,8 @@ Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificá
 | `src/core` | log, fatal/assert, arena, loop de passo fixo, profiler |
 | `src/platform` | interface + backend `headless` + backend SDL3 |
 | `src/render` | `IRenderer`, sprite batch, atlas, câmera 2D, cena demo, backend GL 4.6 e nulo |
-| `tests` | 100 checagens (núcleo + render), sem framework externo |
+| `tests` | 114 checagens (núcleo + render + jogo), sem framework externo |
+| `src/game` | o Pong do P1: colisão AABB, placar em quads, IA com atraso, modos `game` / `--headless` |
 | `third_party/glm` | glm 1.0.1 vendorizado (header-only) — não instala nada no sistema |
 
 ## Pendências do M1

@@ -53,6 +53,11 @@ public:
 
     void set_batch_enabled(bool on) override { batch_enabled_ = on; }
 
+    TextureId create_texture(int w, int h, const std::uint8_t* rgba) override {
+        if (!rgba || w <= 0 || h <= 0) return kTextureDefault;
+        return next_texture_++;
+    }
+
     const DrawStats& stats() const override { return stats_; }
     const char* name() const override { return "null"; }
 
@@ -64,6 +69,7 @@ private:
     int width_ = 0;
     int height_ = 0;
     bool batch_enabled_ = true;
+    TextureId next_texture_ = 1;
 };
 
 }  // namespace

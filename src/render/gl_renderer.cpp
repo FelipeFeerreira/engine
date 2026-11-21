@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "core/log.h"
@@ -147,6 +148,10 @@ public:
         if (vao_) glDeleteVertexArrays(1, &vao_);
         if (ebo_) glDeleteBuffers(1, &ebo_);
         if (vbo_) glDeleteBuffers(1, &vbo_);
+        for (auto& kv : textures_) {
+            if (kv.second) glDeleteTextures(1, &kv.second);
+        }
+        textures_.clear();
         if (atlas_tex_) glDeleteTextures(1, &atlas_tex_);
         if (program_) glDeleteProgram(program_);
         primitives_query_ = vao_ = ebo_ = vbo_ = atlas_tex_ = program_ = 0;
@@ -225,6 +230,24 @@ public:
 
     std::uint32_t driver_primitives() const override { return driver_primitives_; }
 
+    // Sobe uma imagem RGBA8 e devolve o id que os sprites usam em `texture`.
+    TextureId create_texture(int w, int h, const std::uint8_t* rgba) override {
+        if (!rgba || w <= 0 || h <= 0) return kTextureDefault;
+        GLuint tex = 0;
+        glCreateTextures(GL_TEXTURE_2D, 1, &tex);
+        glTextureStorage2D(tex, 1, GL_RGBA8, w, h);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTextureSubImage2D(tex, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        const TextureId id = next_texture_++;
+        textures_[id] = tex;
+        ENG_INFO("render", "textura %u: %dx%d (%zu no total)", id, w, h, textures_.size());
+        return id;
+    }
+
     void set_batch_enabled(bool on) override {
         batch_enabled_ = on;
         ENG_INFO("render", "batch %s", on ? "ligado" : "desligado (1 chamada por sprite)");
@@ -245,14 +268,21 @@ private:
                              verts.data());
         glUseProgram(program_);
         glUniformMatrix4fv(u_view_proj_, 1, GL_FALSE, &camera_.view_proj()[0][0]);
-        glBindTextureUnit(0, atlas_tex_);
         glUniform1i(u_tex_, 0);
         glBindVertexArray(vao_);
         for (const auto& r : ranges) {
+            // Troca de textura = troca de faixa (o batch já quebrou por isso).
+            glBindTextureUnit(0, gl_texture_for(r.texture));
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(r.index_count), GL_UNSIGNED_INT,
                            reinterpret_cast<const void*>(r.index_offset * sizeof(std::uint32_t)));
             ++draw_calls_frame_;
         }
+    }
+
+    GLuint gl_texture_for(TextureId id) const {
+        if (id == kTextureDefault) return atlas_tex_;
+        const auto it = textures_.find(id);
+        return it != textures_.end() ? it->second : atlas_tex_;
     }
 
     static constexpr std::size_t max_quads_ = 16384;
@@ -267,6 +297,8 @@ private:
     GLuint ebo_ = 0;
     GLuint atlas_tex_ = 0;
     GLuint primitives_query_ = 0;
+    std::unordered_map<TextureId, GLuint> textures_;
+    TextureId next_texture_ = 1;
     GLint u_view_proj_ = -1;
     GLint u_tex_ = -1;
     int width_ = 0;

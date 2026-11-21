@@ -18,6 +18,7 @@
 #include "core/loop.h"
 #include "core/profiler.h"
 #include "platform/platform.h"
+#include "game/run.h"
 #include "render/IRenderer.h"
 #include "render/demo_scene.h"
 
@@ -28,6 +29,10 @@ const eng::Color kClearColor{0.08f, 0.09f, 0.12f, 1.0f};
 
 struct Args {
     bool janela = false;
+    bool game = false;
+    bool game_headless = false;
+    bool game_to_end = false;
+    long long game_ticks = 600;
     bool cena = false;
     bool naive = false;
     bool vsync = true;
@@ -40,6 +45,7 @@ struct Args {
 Args parse_args(int argc, char** argv) {
     Args a;
     bool esperando_sprites = false;
+    bool esperando_ticks = false;
     for (int i = 1; i < argc; ++i) {
         const char* t = argv[i];
         if (std::strcmp(t, "window") == 0) {
@@ -53,9 +59,19 @@ Args parse_args(int argc, char** argv) {
             a.naive = true;
         } else if (std::strcmp(t, "--vsync-off") == 0) {
             a.vsync = false;
+        } else if (std::strcmp(t, "game") == 0) {
+            a.game = true;
+        } else if (std::strcmp(t, "--headless") == 0) {
+            a.game_headless = true;
+            esperando_ticks = true;
+        } else if (std::strcmp(t, "--to-end") == 0) {
+            a.game_to_end = true;
         } else if (t[0] >= '0' && t[0] <= '9') {
             const int n = std::atoi(t);
-            if (esperando_sprites) {
+            if (esperando_ticks) {
+                a.game_ticks = n > 0 ? n : 600;
+                esperando_ticks = false;
+            } else if (esperando_sprites) {
                 a.sprites = n;
                 esperando_sprites = false;
             } else {
@@ -104,6 +120,17 @@ int main(int argc, char** argv) {
     }
     eng::log_open("logs/engine.log");
     eng::log_set_min_level(eng::LogLevel::Info);
+
+    // Modo jogo: tem loop próprio (plataforma, renderer, PongWorld), por isso sai antes.
+    if (args.game) {
+        eng::GameOptions opts;
+        opts.windowed = args.janela;
+        opts.ticks = args.game_headless ? args.game_ticks : 600;
+        opts.play_to_end = args.game_to_end;
+        const int rc = eng::run_game(opts);
+        eng::log_close();
+        return rc;
+    }
 
     std::FILE* csv = std::fopen("logs/frame.csv", "w");
     if (!csv) ENG_WARN("main", "nao consegui abrir logs/frame.csv; sigo sem CSV");

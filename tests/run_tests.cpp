@@ -10,6 +10,8 @@
 #include "core/loop.h"
 #include "core/math.h"
 #include "core/profiler.h"
+#include "game/collision.h"
+#include "game/pong.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/camera2d.h"
@@ -364,6 +366,57 @@ void test_demo_scene() {
     CHECK_NEAR(de_novo[777].rect.y, cena[777].rect.y, 1e-6f);
 }
 
+
+// Colisão AABB: o teste que o M2 pedia.
+void test_collision() {
+    const eng::Aabb a{0.0f, 0.0f, 10.0f, 10.0f};
+    const eng::Aabb longe{40.0f, 0.0f, 10.0f, 10.0f};
+    const eng::Aabb encostada{20.0f, 0.0f, 10.0f, 10.0f};  // bordas se tocam
+    const eng::Aabb dentro{5.0f, 5.0f, 10.0f, 10.0f};
+    CHECK(eng::overlaps(a, dentro));
+    CHECK(eng::overlaps(a, encostada));
+    CHECK(!eng::overlaps(a, longe));
+    CHECK(eng::overlap_x(dentro, a) > 0.0f);    // `dentro` à direita -> empurra para a direita
+    CHECK(eng::overlap_x(a, dentro) < 0.0f);    // o mesmo par invertido muda de sinal
+}
+
+// Jogo: colisão do campo, pontuação e fim de partida (o rali TEM que acabar).
+void test_pong() {
+    {
+        eng::PongWorld w;
+        w.start_play();
+        const float dt = 1.0f / 60.0f;
+        bool dentro_do_campo = true;
+        for (int i = 0; i < 4000; ++i) {
+            w.tick(dt, w.auto_axis());
+            if (std::fabs(w.ball_pos().y) > w.half_h + 1.0f) dentro_do_campo = false;
+        }
+        CHECK(dentro_do_campo);                     // a bola não escapa pelo teto/chão
+        CHECK(w.score_player() + w.score_ai() > 0); // alguém pontuou
+        CHECK(w.bounces() > 5);                     // houve rali, não bola perdida de cara
+    }
+    {
+        eng::PongWorld w;
+        w.target_score = 1;                          // partida de 1 ponto
+        w.start_play();
+        const float dt = 1.0f / 60.0f;
+        int i = 0;
+        for (; i < 6000 && w.phase() != eng::PongPhase::Over; ++i) w.tick(dt, w.auto_axis());
+        CHECK(w.phase() == eng::PongPhase::Over);
+        CHECK(w.winner() != 0);
+        CHECK(i < 3000);                             // fecha rápido, não trava em 0x0
+    }
+    {
+        eng::PongWorld w;                            // regressão: partida completa termina
+        w.start_play();
+        const float dt = 1.0f / 60.0f;
+        int i = 0;
+        for (; i < 15000 && w.phase() != eng::PongPhase::Over; ++i) w.tick(dt, w.auto_axis());
+        CHECK(w.phase() == eng::PongPhase::Over);
+        CHECK(w.winner() != 0);
+        CHECK(i < 12000);                            // antes: 20.000 ticks (rali eterno)
+    }
+}
 }  // namespace
 
 int main() {
@@ -373,6 +426,8 @@ int main() {
     test_profiler();
     test_math();
     test_input();
+    test_collision();
+    test_pong();
     test_camera2d();
     test_atlas();
     test_sprite_batch();

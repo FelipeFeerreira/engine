@@ -2,7 +2,7 @@
 # Quando o cmake existir, o CMakeLists.txt faz o mesmo.
 CXX      ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -g -Wall -Wextra -Wpedantic
-CPPFLAGS += -Isrc -Ithird_party/glm
+CPPFLAGS += -Isrc -Ithird_party -Ithird_party/glm
 LDFLAGS  +=
 
 # Dependencias extraidas sem root em ~/opt/engine-deps (aprovado pelo Felipe em 21/11):
@@ -26,7 +26,7 @@ CPPFLAGS += -DENGINE_HAVE_SDL3 $(SDL3_CFLAGS)
 LDFLAGS  += $(shell pkg-config --libs sdl3 2>/dev/null) -l:libGL.so.1
 endif
 
-CORE_SRC := $(wildcard src/core/*.cpp) $(wildcard src/platform/*.cpp) $(wildcard src/render/*.cpp)
+CORE_SRC := $(wildcard src/core/*.cpp) $(wildcard src/platform/*.cpp) $(wildcard src/render/*.cpp) $(wildcard src/game/*.cpp)
 ENGINE_SRC := $(CORE_SRC) src/main.cpp
 TEST_SRC := $(filter-out src/main.cpp,$(ENGINE_SRC)) tests/run_tests.cpp
 ENGINE_OBJ := $(ENGINE_SRC:%.cpp=build/%.o)

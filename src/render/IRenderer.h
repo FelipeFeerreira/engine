@@ -35,6 +35,13 @@ public:
     // mede o ganho do batch com a mesma geometria e a mesma cena.
     virtual void set_batch_enabled(bool on) { (void)on; }
 
+    // Sobe uma imagem RGBA8 (de load_image ou do atlas procedural) e devolve o id que
+    // os sprites usam em `texture`. Backends sem GPU devolvem só um id.
+    virtual TextureId create_texture(int w, int h, const std::uint8_t* rgba) {
+        (void)w; (void)h; (void)rgba;
+        return kTextureDefault;
+    }
+
     // Leitura de pixel do framebuffer (prova de que o sprite chegou na tela).
     // Backend sem framebuffer devolve false.
     virtual bool read_pixel(int x, int y, std::uint8_t rgba[4]) {

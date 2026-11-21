@@ -27,4 +27,9 @@ AtlasImage make_demo_atlas(int tiles_x = 4, int tiles_y = 4, int tile_size = 32)
 // UV de um tile, com meio texel de recuo para não puxar o tile vizinho na filtragem.
 UvRect uv_for_tile(const AtlasImage& atlas, int tile_index);
 
+// Carrega o atlas de um PNG (assets/atlas.png) via load_image. O PNG precisa ter
+// largura/altura divisíveis por tiles_x/tiles_y. Devolve false se faltar o arquivo;
+// quem chama decide usar o procedural como reserva.
+bool load_atlas_png(const char* path, AtlasImage& out, int tiles_x = 4, int tiles_y = 4);
+
 }  // namespace eng
