@@ -1,0 +1,228 @@
+#include "demo/run.h"
+
+#include <SDL3/SDL.h>
+
+#include <cstdio>
+#include <vector>
+
+#include "core/log.h"
+#include "core/profiler.h"
+#include "render/IRenderer.h"
+#include "render/camera3d.h"
+#include "render/gltf.h"
+#include "render/image.h"
+#include "render/mesh.h"
+
+namespace eng {
+namespace {
+
+constexpr int kPlayerMesh = 0;  // ids vêm do renderer; guardamos em variáveis locais
+
+}  // namespace
+
+int run_demo(const DemoOptions& opts) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        ENG_ERROR("demo", "SDL_Init falhou: %s", SDL_GetError());
+        return 1;
+    }
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+
+    const int win_w = opts.windowed ? opts.width : 64;
+    const int win_h = opts.windowed ? opts.height : 64;
+    const Uint32 flags = SDL_WINDOW_OPENGL | (opts.windowed ? SDL_WINDOW_RESIZABLE
+                                                           : SDL_WINDOW_HIDDEN);
+    SDL_Window* janela = SDL_CreateWindow("demo 3D — colete os cubos", win_w, win_h, flags);
+    if (!janela) {
+        ENG_ERROR("demo", "SDL_CreateWindow falhou: %s", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+    SDL_GLContext ctx = SDL_GL_CreateContext(janela);
+    if (!ctx) {
+        ENG_ERROR("demo", "sem contexto GL: %s", SDL_GetError());
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+    SDL_GL_SetSwapInterval(opts.windowed ? 1 : 0);
+
+    IRenderer* r = create_gl_renderer();
+    if (!r || !r->init(opts.width, opts.height)) {
+        ENG_ERROR("demo", "backend GL nao iniciou");
+        SDL_GL_DestroyContext(ctx);
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+
+    // ---- cena: chão, caixas de obstáculo, jogador e itens de coleta ----
+    DemoWorld mundo;
+    mundo.reset(6);
+
+    const std::uint32_t mesh_chao = r->create_mesh(make_plane_mesh(1.0f, 0.0f));
+    const std::uint32_t mesh_caixa = r->create_mesh(make_cube_mesh(0.5f));
+    if (mesh_chao == 0 || mesh_caixa == 0) {
+        ENG_ERROR("demo", "nao consegui criar os meshes base");
+        r->shutdown();
+        delete r;
+        SDL_GL_DestroyContext(ctx);
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+
+    // Item de coleta = o modelo glTF texturizado que já existe no repo.
+    std::uint32_t mesh_item = 0;
+    TextureId tex_item = kTextureDefault;
+    {
+        const GltfCena cena = load_gltf("assets/models/texturizado.gltf");
+        if (cena.ok && !cena.meshes.empty() && !cena.meshes[0].primitivas.empty()) {
+            const GltfPrimitiva& p = cena.meshes[0].primitivas[0];
+            mesh_item = r->create_mesh(p.mesh);
+            if (!p.imagem.empty()) {
+                Image img;
+                if (decode_image(p.imagem.data(), p.imagem.size(), img)) {
+                    tex_item = r->create_texture(img.width, img.height, img.rgba.data());
+                }
+            }
+        }
+        if (mesh_item == 0) {
+            ENG_WARN("demo", "glTF do item nao carregou (%s); usando cubo gerado",
+                     cena.erro.c_str());
+            mesh_item = mesh_caixa;
+        }
+    }
+
+    Camera3D cam;
+    const float aspecto = static_cast<float>(opts.width) / static_cast<float>(opts.height);
+    cam.set_perspective(55.0f, aspecto, 0.1f, 200.0f);
+    Vec3 alvo_camera(0.0f, 0.0f, 0.0f);  // suavizado: a câmera persegue sem tremer
+
+    std::FILE* csv = std::fopen("logs/frame.csv", "w");
+    Profiler profiler(csv);
+    ENG_INFO("demo", "cena: %zu caixas, %d itens | %dx%d | %s | glFinish %s", mundo.caixas().size(),
+             mundo.total(), opts.width, opts.height, opts.windowed ? "janela" : "offscreen",
+             opts.finish ? "sim" : "nao");
+
+    const float dt = 1.0f / 60.0f;
+    const long long teto = opts.to_end ? 60LL * 300 : opts.ticks;
+    int frames = 0;
+    long long ticks = 0;
+    bool rodando = true;
+    while (rodando) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_EVENT_QUIT) rodando = false;
+            if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE) rodando = false;
+        }
+
+        // Comando: teclado na janela, bot no headless (determinístico).
+        float ex = 0.0f, ez = 0.0f;
+        if (opts.windowed) {
+            const bool* k = SDL_GetKeyboardState(nullptr);
+            ex = ((k[SDL_SCANCODE_D] || k[SDL_SCANCODE_RIGHT]) ? 1.0f : 0.0f) -
+                 ((k[SDL_SCANCODE_A] || k[SDL_SCANCODE_LEFT]) ? 1.0f : 0.0f);
+            ez = ((k[SDL_SCANCODE_S] || k[SDL_SCANCODE_DOWN]) ? 1.0f : 0.0f) -
+                 ((k[SDL_SCANCODE_W] || k[SDL_SCANCODE_UP]) ? 1.0f : 0.0f);
+        } else {
+            mundo.auto_eixos(ex, ez);
+        }
+
+        const double t0 = now_ms();
+        profiler.begin_frame();
+        mundo.tick(dt, ex, ez);
+        ++ticks;
+
+        // Câmera persegue o jogador com amortecimento (sem tremida).
+        const Vec3 p = mundo.jogador();
+        const float k = 1.0f - std::exp(-8.0f * dt);
+        alvo_camera += Vec3(p.x - alvo_camera.x, 0.0f, p.z - alvo_camera.z) * k;
+        cam.orbit(alvo_camera + Vec3(0.0f, 0.0f, 0.0f), 10.0f, 30.0f, 34.0f);
+
+        const double m0 = now_ms();
+        r->begin_target(opts.width, opts.height);
+        r->begin_frame();
+        r->clear(Color{0.07f, 0.09f, 0.13f, 1.0f});
+        r->begin_3d(cam);
+
+        // Chão
+        IRenderer::MeshInstance chao;
+        chao.model = glm::scale(Mat4(1.0f), Vec3(mundo.area));
+        chao.cor = Color{0.30f, 0.34f, 0.38f, 1.0f};
+        r->draw_mesh_instanced(mesh_chao, &chao, 1);
+
+        // Caixas de obstáculo (mesmo mesh, cores diferentes -> instâncias separadas por
+        // material: a cor vai na instância, então saem em uma chamada só se eu agrupar).
+        for (const DemoCaixa& c : mundo.caixas()) {
+            IRenderer::MeshInstance mi;
+            mi.model = glm::translate(Mat4(1.0f), c.centro) *
+                       glm::scale(Mat4(1.0f), c.meio * 2.0f);
+            mi.cor = c.cor;
+            r->draw_mesh_instanced(mesh_caixa, &mi, 1);
+        }
+
+        // Jogador
+        {
+            IRenderer::MeshInstance mi;
+            mi.model = glm::translate(Mat4(1.0f), p + Vec3(0.0f, 0.45f, 0.0f)) *
+                       glm::scale(Mat4(1.0f), Vec3(0.9f));
+            mi.cor = Color{0.95f, 0.85f, 0.35f, 1.0f};
+            r->draw_mesh_instanced(mesh_caixa, &mi, 1);
+        }
+
+        // Itens de coleta: todos os que faltam em UMA chamada instanciada.
+        std::vector<IRenderer::MeshInstance> itens;
+        for (const DemoItem& it : mundo.itens()) {
+            if (it.coletado) continue;
+            IRenderer::MeshInstance mi;
+            mi.model = glm::translate(Mat4(1.0f), it.pos) *
+                       glm::scale(Mat4(1.0f), Vec3(1.1f));
+            mi.cor = Color{1.0f, 1.0f, 1.0f, 1.0f};
+            mi.textura = tex_item;
+            itens.push_back(mi);
+        }
+        if (!itens.empty()) r->draw_mesh_instanced(mesh_item, itens.data(), itens.size());
+        r->end_3d();
+        const double m1 = now_ms();
+        profiler.set_render_ms(m1 - m0);
+        r->end_frame();
+        if (opts.finish) r->finish();
+        if (opts.windowed) {
+            r->blit_target(0, 0, opts.width, opts.height);
+            SDL_GL_SwapWindow(janela);
+        }
+        r->end_target();
+
+        profiler.set_counters(r->stats().draw_calls, mundo.restantes());
+        profiler.end_frame();
+        ++frames;
+
+        if (mundo.terminou()) rodando = false;
+        if (!opts.windowed && ticks >= teto) rodando = false;
+        (void)t0;
+    }
+
+    const double avg = profiler.avg_frame_ms();
+    std::printf(
+        "demo: coletei %d de %d | restantes %d | %lld ticks | %d frames | %d chamadas/frame | "
+        "mundo %.3f ms | frame min/avg/max %.3f/%.3f/%.3f ms | %.1f fps (%s, glFinish %s)\n",
+        mundo.coletados(), mundo.total(), mundo.restantes(), ticks, frames,
+        r->stats().draw_calls, profiler.frames() ? avg : 0.0, profiler.min_frame_ms(), avg,
+        profiler.max_frame_ms(), avg > 0.0 ? 1000.0 / avg : 0.0,
+        opts.windowed ? "janela" : "offscreen", opts.finish ? "sim" : "nao");
+    ENG_INFO("demo", "fim: %d/%d coletados, %lld ticks, %d frames, %.3f ms/frame",
+             mundo.coletados(), mundo.total(), ticks, frames, avg);
+
+    if (csv) std::fclose(csv);
+    r->shutdown();
+    delete r;
+    SDL_GL_DestroyContext(ctx);
+    SDL_DestroyWindow(janela);
+    SDL_Quit();
+    return mundo.terminou() ? 0 : 1;
+}
+
+}  // namespace eng

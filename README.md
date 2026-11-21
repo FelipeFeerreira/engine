@@ -38,7 +38,7 @@ O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas 
 ## Rodar
 
 ```sh
-./build/engine_tests                     # suíte de lógica: 471 checagens
+./build/engine_tests                     # suíte de lógica: 490 checagens
 ./build/engine_gl_tests                  # suíte de GL (FBO + glReadPixels): 117 checagens
 ./build/engine bench 200 --frames 40     # desempenho 3D em 1920x1080 (400 chamadas, 4,8 ms)
 ./build/engine bench 200 --frames 40 --instanced   # 2 chamadas, 2,7 ms
@@ -49,6 +49,8 @@ O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas 
 ./build/engine game --headless 6000 --to-end      # partida inteira, resultado determinístico
 ./build/engine editor                    # o editor (ESC sai)
 ./build/engine editor --frames 120 --play --probe # verificação automática do play-in-editor
+./build/engine demo                      # demo 3D jogável: WASD/setas (ESC sai)
+./build/engine demo --headless 20000 --to-end      # bot joga e imprime o placar
 ./build/engine crash                     # prova o handler de crash
 ```
 
@@ -89,7 +91,7 @@ nesta máquina; o que veio de teste está marcado no `docs/`.
 
 | Medida | Valor |
 |---|---|
-| Suíte de lógica | **471/471** |
+| Suíte de lógica | **490/490** |
 | Suíte de GL (precisa de display) | **117/117** |
 | Partida completa headless (`--to-end`) | **5x0 em 5.049 ticks** (1 chamada de desenho/frame) |
 | Batch: 10.000 sprites | **1 chamada / 4,47 ms** por frame sem vsync; **10.000 chamadas / 70,87 ms** com `--naive` (mesmos 776.216 px) |

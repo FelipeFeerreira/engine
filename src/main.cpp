@@ -20,6 +20,7 @@
 #include "core/profiler.h"
 #include "platform/platform.h"
 #include "bench/bench.h"
+#include "demo/run.h"
 #include "editor/editor.h"
 #include "game/run.h"
 #include "render/IRenderer.h"
@@ -35,6 +36,10 @@ struct Args {
     bool game = false;
     bool editor = false;
     bool bench = false;
+    bool demo = false;
+    bool demo_finish = false;
+    int demo_w = 1280;
+    int demo_h = 720;
     int bench_objetos = 200;
     int bench_frames = 60;
     int bench_w = 1920;
@@ -82,6 +87,10 @@ Args parse_args(int argc, char** argv) {
             a.game = true;
         } else if (std::strcmp(t, "editor") == 0) {
             a.editor = true;
+        } else if (std::strcmp(t, "demo") == 0) {
+            a.demo = true;
+        } else if (std::strcmp(t, "--finish") == 0) {
+            a.demo_finish = true;
         } else if (std::strcmp(t, "bench") == 0) {
             a.bench = true;
             if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
@@ -106,6 +115,8 @@ Args parse_args(int argc, char** argv) {
                 a.editor_h = lh;
                 a.bench_w = lw;
                 a.bench_h = lh;
+                a.demo_w = lw;
+                a.demo_h = lh;
             }
         } else if (std::strcmp(t, "--scene") == 0 && i + 1 < argc) {
             a.editor_scene = argv[++i];
@@ -171,6 +182,25 @@ int main(int argc, char** argv) {
     }
     eng::log_open("logs/engine.log");
     eng::log_set_min_level(eng::LogLevel::Info);
+
+    if (args.demo) {
+#if defined(ENGINE_HAVE_GL)
+        eng::DemoOptions o;
+        o.windowed = args.janela;
+        o.ticks = args.game_ticks;
+        o.to_end = args.game_to_end;
+        o.width = args.demo_w;
+        o.height = args.demo_h;
+        o.finish = !o.windowed || args.demo_finish;
+        const int rc = eng::run_demo(o);
+        eng::log_close();
+        return rc;
+#else
+        ENG_ERROR("main", "binario sem GL: demo indisponivel");
+        eng::log_close();
+        return 2;
+#endif
+    }
 
     if (args.bench) {
 #if defined(ENGINE_HAVE_GL)

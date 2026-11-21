@@ -16,6 +16,7 @@
 #include "editor/editor.h"
 #include "editor/probe.h"
 #include <cstdio>
+#include "demo/demo.h"
 #include "editor/undo.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
@@ -1418,6 +1419,77 @@ void test_gltf_textura() {
     CHECK(quebrada.erro.find("imagem da textura nao carregou") != std::string::npos);
 }
 
+// ---- M6 parte 1: demo 3D (movimento, colisão, coleta) -------------------------
+
+void test_demo_mundo() {
+    using namespace eng;
+    DemoWorld w;
+    w.reset(6);
+    CHECK(w.total() == 6);
+    CHECK(w.restantes() == 6);
+    CHECK(w.coletados() == 0);
+    CHECK(!w.terminou());
+    CHECK(w.caixas().size() == 5);
+
+    // sem comando não anda
+    const Vec3 inicio = w.jogador();
+    w.tick(1.0f / 60.0f, 0.0f, 0.0f);
+    CHECK_NEAR(w.jogador().x, inicio.x, 1e-5f);
+    CHECK_NEAR(w.jogador().z, inicio.z, 1e-5f);
+
+    // comando move (e a diagonal não acelera: normaliza)
+    w.tick(1.0f / 60.0f, 1.0f, 0.0f);
+    CHECK(w.jogador().x > inicio.x);
+    DemoWorld d1;
+    DemoWorld d2;
+    d1.tick(0.1f, 1.0f, 0.0f);         // reto: anda vel*dt = 0,6
+    d2.tick(0.1f, 1.0f, 1.0f);         // diagonal: mesma distância total (normaliza)
+    CHECK_NEAR(d1.jogador().x, d1.jogador_vel * 0.1f, 1e-4f);
+    const float dist_diag = std::sqrt(d2.jogador().x * d2.jogador().x +
+                                      d2.jogador().z * d2.jogador().z);
+    CHECK_NEAR(dist_diag, d1.jogador_vel * 0.1f, 1e-3f);
+    CHECK_NEAR(d2.jogador().x, d2.jogador().z, 1e-4f);  // diagonal simétrica
+
+    // colisão: empurra direto contra a primeira caixa (centro 3,3 meio 1.2) e não entra
+    DemoWorld c;
+    c.reset(6);
+    for (int i = 0; i < 600; ++i) c.tick(1.0f / 60.0f, 0.7071f, 0.7071f);  // na diagonal
+    const DemoCaixa& caixa = c.caixas()[0];
+    const float dx = std::fabs(c.jogador().x - caixa.centro.x);
+    const float dz = std::fabs(c.jogador().z - caixa.centro.z);
+    // fora da caixa em pelo menos um eixo (senão atravessou)
+    CHECK(dx >= caixa.meio.x + c.jogador_raio - 1e-3f || dz >= caixa.meio.z + c.jogador_raio - 1e-3f);
+
+    // limite do nível: empurra para a direita e para o fundo; não sai
+    DemoWorld l;
+    l.reset(1);
+    for (int i = 0; i < 3000; ++i) l.tick(1.0f / 60.0f, 1.0f, -1.0f);
+    CHECK(l.jogador().x <= l.area - l.jogador_raio + 1e-3f);
+    CHECK(l.jogador().z >= -(l.area - l.jogador_raio) - 1e-3f);
+
+    // coleta: o bot pega todos e cada um sai da cena
+    DemoWorld b;
+    b.reset(6);
+    long long passos = 0;
+    while (!b.terminou() && passos < 20000) {
+        float ex = 0.0f, ez = 0.0f;
+        b.auto_eixos(ex, ez);
+        b.tick(1.0f / 60.0f, ex, ez);
+        ++passos;
+    }
+    CHECK(b.terminou());
+    CHECK(b.coletados() == 6);
+    CHECK(b.restantes() == 0);
+    int marcados = 0;
+    for (const DemoItem& it : b.itens()) {
+        if (it.coletado) ++marcados;
+    }
+    CHECK(marcados == 6);  // todos sumiram da cena
+    std::printf("  demo: bot coletou %d/%d em %lld ticks (%.1f s)\n", b.coletados(), b.total(),
+                passos, static_cast<double>(passos) / 60.0);
+    CHECK(passos < 20000);
+}
+
 }  // namespace
 
 int main() {
@@ -1458,6 +1530,7 @@ int main() {
     test_gltf_cena_completa();
     test_gltf_hierarquia();
     test_gltf_textura();
+    test_demo_mundo();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
