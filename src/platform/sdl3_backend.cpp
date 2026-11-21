@@ -62,7 +62,12 @@ public:
         in.just_pressed[static_cast<int>(Action::ToggleDebug)] =
             keys[SDL_SCANCODE_F1] && !prev_debug_;
 
-        prev_debug_ = keys[SDL_SCANCODE_F1];  // antes ficava sempre false
+        // Sem isto o fim de partida NUNCA reiniciava: run.cpp passou a exigir
+        // just_pressed[Jump] e o backend de janela só escrevia held[Jump] (achado do Revisor).
+        in.just_pressed[static_cast<int>(Action::Jump)] = keys[SDL_SCANCODE_SPACE] && !prev_space_;
+
+        prev_debug_ = keys[SDL_SCANCODE_F1];
+        prev_space_ = keys[SDL_SCANCODE_SPACE];
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) in.quit = true;
@@ -96,6 +101,7 @@ private:
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_ = nullptr;
     bool prev_debug_ = false;
+    bool prev_space_ = false;
     int frames_ = 0;  // reservado: contador de frame da janela (a sonda de pixel vive no main)
 };
 }  // namespace
