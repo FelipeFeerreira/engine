@@ -38,8 +38,10 @@ O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas 
 ## Rodar
 
 ```sh
-./build/engine_tests                     # suíte de lógica: 395 checagens
-./build/engine_gl_tests                  # suíte de GL (FBO + glReadPixels): 58 checagens
+./build/engine_tests                     # suíte de lógica: 400 checagens
+./build/engine_gl_tests                  # suíte de GL (FBO + glReadPixels): 84 checagens
+./build/engine bench 200 --frames 40     # desempenho 3D em 1920x1080 (400 chamadas, 4,8 ms)
+./build/engine bench 200 --frames 40 --instanced   # 2 chamadas, 2,7 ms
 ./build/engine 600                       # smoke headless: 600 frames, 600 ticks, 0 descartados
 ./build/engine window 300                # janela real (ESC fecha)
 ./build/engine window sprites 10000 60   # demo do batch (acrescente --naive para comparar)
@@ -87,8 +89,8 @@ nesta máquina; o que veio de teste está marcado no `docs/`.
 
 | Medida | Valor |
 |---|---|
-| Suíte de lógica | **395/395** |
-| Suíte de GL (precisa de display) | **58/58** |
+| Suíte de lógica | **400/400** |
+| Suíte de GL (precisa de display) | **84/84** |
 | Partida completa headless (`--to-end`) | **5x0 em 5.049 ticks** (1 chamada de desenho/frame) |
 | Batch: 10.000 sprites | **1 chamada / 4,47 ms** por frame sem vsync; **10.000 chamadas / 70,87 ms** com `--naive` (mesmos 776.216 px) |
 | Pong no editor (play, 1280x720) | **9.335 px de sprite** (3,24% da caixa), **1 chamada**, mundo **1,121 ms**, blit 0,007 ms, frame 16,171 ms (vsync) |
@@ -97,6 +99,8 @@ nesta máquina; o que veio de teste está marcado no `docs/`.
 | Rotação de sprite (FBO 200x100) | 90° → **1.600 px**; 45° → **1.638 px**, caixa 70x70 (era 80x20) |
 | Editor 3D (`--3d`) | 96.342 px de conteúdo, **6 chamadas** (3 cor + 3 sombra), mundo **2,278 ms** contra 1,225 ms no 2D |
 | Sombra direcional | **768 px escurecidos, 0 clareados**, maior queda de **423 níveis** (`189,189,189` → `48,48,48`); +0,68 ms/frame |
+| 3D em 1080p (`bench`, `glFinish`) | 200 objetos por objeto = **400 chamadas / 4,826 ms (207 fps)**; instanciado = **2 chamadas / 2,656 ms (377 fps)**; 1.000 instanciados = 3,398 ms |
+| Instancing / material / transparência | 400 → **2 chamadas** com os mesmos 8.736 px; 3 cubos com pixels `191,10,10` / `10,191,10` / `10,10,191`; `alpha 0.5` mistura (azul 51 x 10 do opaco); segunda luz clareia **1.156 px**, 0 escurece |
 | glTF | `cubo.gltf` (data URI, 2.236 B) e `cubo.glb` (1.388 B): 24 vértices e 36 índices nos dois; sem NORMAL/uri externa/modo≠TRIANGLES é recusado com mensagem |
 | Depth test (FBO 320x180) | centro `rgb=29,40,116` (cubo da frente, azul) com o de trás desenhado depois; lado `rgb=29,116,40` (verde, sem oclusão) |
 | Cena padrão | 6 entidades, JSON de **2.230 bytes**, recarregada byte-idêntica (teste) |

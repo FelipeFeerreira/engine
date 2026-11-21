@@ -53,6 +53,22 @@ public:
         (void)mesh_id; (void)model; (void)cor;
     }
     virtual void end_3d() {}
+
+    // Material + instâncias: cor por objeto (sem textura) e alpha < 1 = transparente.
+    struct MeshInstance {
+        Mat4 model{1.0f};
+        Color cor{};
+        float alpha = 1.0f;
+    };
+    // N instâncias do MESMO mesh em 1 chamada de desenho. Se alguma tiver alpha < 1,
+    // elas entram na lista transparente (ordenada de trás para frente no end_3d).
+    virtual void draw_mesh_instanced(std::uint32_t mesh, const MeshInstance* dados, std::size_t n) {
+        (void)mesh; (void)dados; (void)n;
+    }
+    // Intensidade da segunda luz direcional (0 = desligada). Padrão do renderer: 0,35.
+    virtual void set_second_light(float intensidade) { (void)intensidade; }
+    // Espera a GPU terminar (usado só pela medição de tempo, não pelo jogo).
+    virtual void finish() {}
     // Liga/desliga a consulta da sombra na passada de cor (o A/B do teste por pixel).
     virtual void set_shadow_enabled(bool on) { (void)on; }
 

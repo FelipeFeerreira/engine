@@ -19,6 +19,7 @@
 #include "core/loop.h"
 #include "core/profiler.h"
 #include "platform/platform.h"
+#include "bench/bench.h"
 #include "editor/editor.h"
 #include "game/run.h"
 #include "render/IRenderer.h"
@@ -33,6 +34,13 @@ struct Args {
     bool janela = false;
     bool game = false;
     bool editor = false;
+    bool bench = false;
+    int bench_objetos = 200;
+    int bench_frames = 60;
+    int bench_w = 1920;
+    int bench_h = 1080;
+    bool bench_instanciado = false;
+    bool bench_sombra = true;
     int editor_frames = 0;
     bool editor_play = false;
     bool editor_save = false;
@@ -74,6 +82,15 @@ Args parse_args(int argc, char** argv) {
             a.game = true;
         } else if (std::strcmp(t, "editor") == 0) {
             a.editor = true;
+        } else if (std::strcmp(t, "bench") == 0) {
+            a.bench = true;
+            if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
+                a.bench_objetos = std::atoi(argv[++i]);
+            }
+        } else if (std::strcmp(t, "--instanced") == 0) {
+            a.bench_instanciado = true;
+        } else if (std::strcmp(t, "--no-shadow") == 0) {
+            a.bench_sombra = false;
         } else if (std::strcmp(t, "--play") == 0) {
             a.editor_play = true;
         } else if (std::strcmp(t, "--save-on-exit") == 0) {
@@ -87,11 +104,14 @@ Args parse_args(int argc, char** argv) {
             if (std::sscanf(argv[++i], "%dx%d", &lw, &lh) == 2 && lw > 320 && lh > 240) {
                 a.editor_w = lw;
                 a.editor_h = lh;
+                a.bench_w = lw;
+                a.bench_h = lh;
             }
         } else if (std::strcmp(t, "--scene") == 0 && i + 1 < argc) {
             a.editor_scene = argv[++i];
         } else if (std::strcmp(t, "--frames") == 0 && i + 1 < argc) {
             a.editor_frames = std::atoi(argv[++i]);
+            a.bench_frames = a.editor_frames;
         } else if (std::strcmp(t, "--headless") == 0) {
             a.game_headless = true;
             esperando_ticks = true;
@@ -151,6 +171,19 @@ int main(int argc, char** argv) {
     }
     eng::log_open("logs/engine.log");
     eng::log_set_min_level(eng::LogLevel::Info);
+
+    if (args.bench) {
+#if defined(ENGINE_HAVE_GL)
+        const int rc = eng::run_bench(args.bench_objetos, args.bench_frames, args.bench_w,
+                                      args.bench_h, args.bench_instanciado, args.bench_sombra);
+        eng::log_close();
+        return rc;
+#else
+        ENG_ERROR("main", "binario sem GL: bench indisponivel");
+        eng::log_close();
+        return 2;
+#endif
+    }
 
     // Modo editor: tem janela, ImGui e loop próprios.
     if (args.editor) {

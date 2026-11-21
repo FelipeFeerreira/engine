@@ -169,10 +169,7 @@ GltfResult load_gltf_mesh(const std::string& path) {
         r.erro = falha("primitiva sem POSITION");
         return r;
     }
-    if (!attrs.contains("NORMAL")) {
-        r.erro = falha("primitiva sem NORMAL (o sombreamento precisa de normal)");
-        return r;
-    }
+    const bool tem_normal = attrs.contains("NORMAL");
     if (!prim.contains("indices")) {
         r.erro = falha("primitiva sem indices (so mesh indexada)");
         return r;
@@ -297,10 +294,12 @@ GltfResult load_gltf_mesh(const std::string& path) {
         r.erro = falha("POSITION: " + erro);
         return r;
     }
-    if (!ler_accessor(doc["accessors"][attrs["NORMAL"].get<int>()], 3, 5126, &nor, nullptr,
-                      erro)) {
-        r.erro = falha("NORMAL: " + erro);
-        return r;
+    if (tem_normal) {
+        if (!ler_accessor(doc["accessors"][attrs["NORMAL"].get<int>()], 3, 5126, &nor, nullptr,
+                          erro)) {
+            r.erro = falha("NORMAL: " + erro);
+            return r;
+        }
     }
     const int acc_idx = prim["indices"].get<int>();
     if (acc_idx < 0 || static_cast<std::size_t>(acc_idx) >= doc["accessors"].size()) {
@@ -318,7 +317,7 @@ GltfResult load_gltf_mesh(const std::string& path) {
         return r;
     }
 
-    if (pos.size() / 3 != nor.size() / 3) {
+    if (tem_normal && pos.size() / 3 != nor.size() / 3) {
         r.erro = falha("POSITION e NORMAL com contagens diferentes");
         return r;
     }
@@ -328,6 +327,34 @@ GltfResult load_gltf_mesh(const std::string& path) {
     }
 
     const std::size_t n = pos.size() / 3;
+    std::string normal_gerada;
+    if (!tem_normal) {
+        // Sem NORMAL no arquivo: acumula a normal de cada triângulo por vértice e
+        // normaliza no fim. É normal suave (vértice compartilhado soma as faces).
+        nor.assign(pos.size(), 0.0f);
+        for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
+            const std::uint32_t a = idx[t], b = idx[t + 1], c = idx[t + 2];
+            if (a >= n || b >= n || c >= n) continue;
+            const Vec3 pa(pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]);
+            const Vec3 pb(pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]);
+            const Vec3 pc(pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]);
+            const Vec3 nf = glm::cross(pb - pa, pc - pa);
+            for (const std::uint32_t v : {a, b, c}) {
+                nor[v * 3 + 0] += nf.x;
+                nor[v * 3 + 1] += nf.y;
+                nor[v * 3 + 2] += nf.z;
+            }
+        }
+        for (std::size_t v = 0; v < n; ++v) {
+            const Vec3 soma(nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]);
+            const float len = glm::length(soma);
+            const Vec3 unit = len > 1e-6f ? soma / len : Vec3(0.0f, 1.0f, 0.0f);
+            nor[v * 3 + 0] = unit.x;
+            nor[v * 3 + 1] = unit.y;
+            nor[v * 3 + 2] = unit.z;
+        }
+        normal_gerada = "normal suave gerada (arquivo sem NORMAL)";
+    }
     r.mesh.vertices.resize(n * kMeshFloatsPerVertex);
     for (std::size_t i = 0; i < n; ++i) {
         r.mesh.vertices[i * kMeshFloatsPerVertex + 0] = pos[i * 3 + 0];
@@ -341,6 +368,9 @@ GltfResult load_gltf_mesh(const std::string& path) {
     if (!r.mesh.valido()) {
         r.erro = falha("mesh resultante invalido (indice fora do intervalo)");
         return r;
+    }
+    if (!normal_gerada.empty()) {
+        r.avisos = normal_gerada;
     }
     if (r.primitivas_ignoradas > 0) {
         r.avisos = std::to_string(r.primitivas_ignoradas) + " primitiva(s) extra ignorada(s)";

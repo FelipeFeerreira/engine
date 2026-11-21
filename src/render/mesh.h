@@ -32,6 +32,10 @@ struct MeshData {
 // diferente em cada lado e provar oclusão dentro do próprio objeto.
 MeshData make_cube_mesh(float half = 0.5f);
 
+// Cubo com normal SUAVE: 8 vértices compartilhados e normal = posição normalizada.
+// Serve para comparar com o cubo de aresta dura (24 vértices, 1 normal por face).
+MeshData make_smooth_cube_mesh(float half = 0.5f);
+
 // Plano no chão (xz), normal +y.
 MeshData make_plane_mesh(float half = 4.0f, float y = 0.0f);
 

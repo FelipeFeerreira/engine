@@ -217,7 +217,7 @@ void test_3d_depth_e_contagem(eng::IRenderer& r) {
     lado = glm::scale(lado, eng::Vec3(0.6f));
     r.draw_mesh(cubo, lado, eng::Color{0.25f, 1.0f, 0.35f, 1.0f});
     r.end_3d();
-    CHECK(r.stats().draw_calls == 3);  // draw_mesh já conta, e são 3 meshes
+    CHECK(r.stats().draw_calls == 0);  // a contagem fecha no end_frame (chamadas reais)
     r.end_frame();
     const int chamadas_3d = r.stats().draw_calls;
 
@@ -227,7 +227,7 @@ void test_3d_depth_e_contagem(eng::IRenderer& r) {
     CHECK(r.read_region(202, 90, 1, 1, atras));   // lado: cubo de trás, sem oclusão
     r.end_target();
 
-    CHECK(chamadas_3d == 3);                    // sem sombra: 3 meshes = 3 chamadas
+    CHECK(chamadas_3d == 3);                    // sem sombra: 3 meshes = 3 chamadas reais
     r.set_shadow_enabled(true);
     CHECK(centro[2] > centro[0] + 20);          // azul ganhou do vermelho (depth)
     CHECK(atras[1] > atras[0] + 20);            // verde do cubo de trás apareceu
@@ -317,6 +317,145 @@ void test_sombra_direcional(eng::IRenderer& r) {
     std::printf("  3D com sombra: %d chamadas no frame\n", r.stats().draw_calls);
 }
 
+
+// M4 parte 3: instancing, material por objeto, transparência com ordem e segunda luz.
+void test_instancing_material_transparencia(eng::IRenderer& r) {
+    const std::uint32_t cubo = r.create_mesh(eng::make_cube_mesh(0.5f));
+    CHECK(cubo != 0);
+    const int W = 320, H = 180;
+    eng::Camera3D cam;
+    cam.set_perspective(60.0f, static_cast<float>(W) / H, 0.1f, 100.0f);
+    cam.orbit(eng::Vec3(0.0f, 0.0f, 0.0f), 5.0f, 0.0f, 0.0f);
+
+    // 1) 200 objetos: 1 chamada cada = 200 na cor + 200 na sombra; instanciado = 2
+    std::vector<eng::IRenderer::MeshInstance> muitos(200);
+    for (int i = 0; i < 200; ++i) {
+        muitos[i].model = glm::translate(eng::Mat4(1.0f),
+                                         eng::Vec3(-4.0f + (i % 20) * 0.4f, 0.0f,
+                                                   -4.0f + (i / 20) * 0.4f));
+        muitos[i].cor = eng::Color{0.8f, 0.8f, 0.8f, 1.0f};
+    }
+    r.set_shadow_enabled(true);
+    CHECK(r.begin_target(W, H));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    CHECK(r.begin_3d(cam));
+    for (const auto& mi : muitos) r.draw_mesh(cubo, mi.model, mi.cor);
+    r.end_3d();
+    r.end_frame();
+    const int por_objeto = r.stats().draw_calls;
+    CHECK(por_objeto == 400);
+
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    CHECK(r.begin_3d(cam));
+    r.draw_mesh_instanced(cubo, muitos.data(), muitos.size());
+    r.end_3d();
+    r.end_frame();
+    const int instanciado = r.stats().draw_calls;
+    CHECK(instanciado == 2);  // 1 na cor + 1 na sombra
+
+    std::vector<std::uint8_t> buf(static_cast<std::size_t>(W) * H * 4, 0);
+    CHECK(r.read_region(0, 0, W, H, buf.data()));
+    const eng::ProbeResult pr = eng::medir_caixa(r, 0, 0, W, H);
+    r.end_target();
+    CHECK(pr.tem_sprite());
+    std::printf("  instancing: %d chamadas por objeto x %d instanciado | %lld px desenhados\n",
+                por_objeto, instanciado, pr.sprites);
+
+    // 2) material por objeto: 3 cubos com cores puras, pixel dominante de cada
+    std::vector<eng::IRenderer::MeshInstance> tres(3);
+    tres[0].model = glm::translate(eng::Mat4(1.0f), eng::Vec3(-1.8f, 0.0f, 0.0f));
+    tres[0].cor = eng::Color{1.0f, 0.05f, 0.05f, 1.0f};
+    tres[1].model = glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.0f, 0.0f));
+    tres[1].cor = eng::Color{0.05f, 1.0f, 0.05f, 1.0f};
+    tres[2].model = glm::translate(eng::Mat4(1.0f), eng::Vec3(1.8f, 0.0f, 0.0f));
+    tres[2].cor = eng::Color{0.05f, 0.05f, 1.0f, 1.0f};
+    r.set_shadow_enabled(false);
+    CHECK(r.begin_target(W, H));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    r.begin_3d(cam);
+    r.draw_mesh_instanced(cubo, tres.data(), tres.size());
+    r.end_3d();
+    r.end_frame();
+    std::uint8_t e[4] = {}, m[4] = {}, d[4] = {};
+    CHECK(r.read_region(102, 90, 1, 1, e));  // esquerda -> vermelho
+    CHECK(r.read_region(160, 90, 1, 1, m));  // meio -> verde
+    CHECK(r.read_region(218, 90, 1, 1, d));  // direita -> azul
+    r.end_target();
+    CHECK(e[0] > e[1] + 20 && e[0] > e[2] + 20);
+    CHECK(m[1] > m[0] + 20 && m[1] > m[2] + 20);
+    CHECK(d[2] > d[0] + 20 && d[2] > d[1] + 20);
+    std::printf("  material: esq rgb=%u,%u,%u | meio %u,%u,%u | dir %u,%u,%u\n", e[0], e[1], e[2],
+                m[0], m[1], m[2], d[0], d[1], d[2]);
+
+    // 3) transparência: azul opaco atrás (z=-1.5) e vermelho 50% na frente (z=0)
+    CHECK(r.begin_target(W, H));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    r.begin_3d(cam);
+    r.draw_mesh(cubo, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.0f, -1.5f)),
+                eng::Color{0.05f, 0.05f, 1.0f, 1.0f});
+    r.draw_mesh(cubo, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.0f, 0.0f)),
+                eng::Color{1.0f, 0.05f, 0.05f, 0.5f});
+    r.end_3d();
+    r.end_frame();
+    std::uint8_t mistura[4] = {};
+    CHECK(r.read_region(160, 90, 1, 1, mistura));
+
+    // controle: mesmo desenho com alpha 1 (sem mistura)
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    r.begin_3d(cam);
+    r.draw_mesh(cubo, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.0f, -1.5f)),
+                eng::Color{0.05f, 0.05f, 1.0f, 1.0f});
+    r.draw_mesh(cubo, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.0f, 0.0f)),
+                eng::Color{1.0f, 0.05f, 0.05f, 1.0f});
+    r.end_3d();
+    r.end_frame();
+    std::uint8_t opaco[4] = {};
+    CHECK(r.read_region(160, 90, 1, 1, opaco));
+    r.end_target();
+    // com alpha 0.5 o azul de trás aparece (o canal azul sobe); com alpha 1, não
+    CHECK(mistura[0] > 40);
+    CHECK(static_cast<int>(mistura[2]) > static_cast<int>(opaco[2]) + 15);
+    std::printf("  transparencia: alpha 0.5 rgb=%u,%u,%u contra alpha 1 rgb=%u,%u,%u\n", mistura[0],
+                mistura[1], mistura[2], opaco[0], opaco[1], opaco[2]);
+
+    // 4) segunda luz: mesmo frame com e sem, contando pixels que clarearam
+    const auto render_luz = [&](float intensidade, std::vector<std::uint8_t>& out) {
+        CHECK(r.begin_target(W, H));
+        r.begin_frame();
+        r.clear(eng::kGameClearColor);
+        r.set_second_light(intensidade);
+        r.begin_3d(cam);
+        r.draw_mesh(cubo, eng::Mat4(1.0f), eng::Color{0.8f, 0.8f, 0.8f, 1.0f});
+        r.end_3d();
+        r.end_frame();
+        out.assign(static_cast<std::size_t>(W) * H * 4, 0);
+        CHECK(r.read_region(0, 0, W, H, out.data()));
+        r.end_target();
+    };
+    std::vector<std::uint8_t> sem2, com2;
+    render_luz(0.0f, sem2);
+    render_luz(0.7f, com2);
+    long long clareou = 0, escureceu = 0;
+    int maior = 0;
+    for (int i = 0; i < W * H; ++i) {
+        const int a = sem2[i * 4] + sem2[i * 4 + 1] + sem2[i * 4 + 2];
+        const int b = com2[i * 4] + com2[i * 4 + 1] + com2[i * 4 + 2];
+        if (b - a > 15) ++clareou;
+        if (a - b > 15) ++escureceu;
+        if (b - a > maior) maior = b - a;
+    }
+    r.set_second_light(0.35f);
+    CHECK(clareou > 500);
+    CHECK(escureceu == 0);
+    std::printf("  segunda luz: %lld px clarearam, %lld escureceram, maior ganho %d\n", clareou,
+                escureceu, maior);
+}
+
 }  // namespace
 
 int main() {
@@ -357,6 +496,7 @@ int main() {
     test_probe_vazio_e_com_sprite(*r);
     test_3d_depth_e_contagem(*r);
     test_sombra_direcional(*r);
+    test_instancing_material_transparencia(*r);
 
     r->shutdown();
     delete r;

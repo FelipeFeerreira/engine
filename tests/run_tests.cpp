@@ -1115,6 +1115,22 @@ void test_mesh_dados() {
     }
     CHECK(dentro);
 
+    // cubo com normal suave: 8 vértices compartilhados, normal = direção do centro
+    const MeshData suave = make_smooth_cube_mesh(0.5f);
+    CHECK(suave.valido());
+    CHECK(suave.vertex_count() == 8);
+    CHECK(suave.indices.size() == 36);
+    bool suave_ok = true;
+    for (std::size_t i = 0; i < suave.vertex_count(); ++i) {
+        const float* v = &suave.vertices[i * kMeshFloatsPerVertex];
+        const Vec3 p(v[0], v[1], v[2]);
+        const Vec3 esperada = glm::normalize(p);
+        const float len = std::sqrt(v[3] * v[3] + v[4] * v[4] + v[5] * v[5]);
+        if (std::fabs(len - 1.0f) > 1e-4f) suave_ok = false;
+        if (glm::length(Vec3(v[3], v[4], v[5]) - esperada) > 1e-4f) suave_ok = false;
+    }
+    CHECK(suave_ok);
+
     const MeshData plano = make_plane_mesh(4.0f, 0.0f);
     CHECK(plano.valido());
     CHECK(plano.vertex_count() == 4);
@@ -1174,18 +1190,37 @@ void test_gltf() {
     CHECK(!externo.ok);
     CHECK(externo.erro.find("uri externa") != std::string::npos);
 
-    // 4) sem NORMAL: recusa e diz o motivo
+    // 4) sem NORMAL: gera normal suave e avisa (não recusa mais)
+    // tira o NORMAL do cubo.gltf real (renomeando a chave) para exercitar a geração
     const std::string p_sem_nor = "/tmp/opencode/gltf-sem-normal.gltf";
-    if (std::FILE* f = std::fopen(p_sem_nor.c_str(), "w")) {
-        std::fputs(R"({"asset":{"version":"2.0"},"buffers":[{"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAA==","byteLength":36}],
-"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":0,"mode":4}]}],
-"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
-"bufferViews":[{"buffer":0,"byteLength":36}]})", f);
-        std::fclose(f);
+    {
+        std::FILE* in = std::fopen("assets/models/cubo.gltf", "rb");
+        std::string texto;
+        if (in) {
+            char buf[4096];
+            std::size_t n = 0;
+            while ((n = std::fread(buf, 1, sizeof buf, in)) > 0) texto.append(buf, n);
+            std::fclose(in);
+        }
+        const std::size_t pos_n = texto.find("\"NORMAL\"");
+        if (pos_n != std::string::npos) texto.replace(pos_n, 8, "\"NORMALS_OFF\"");
+        if (std::FILE* f = std::fopen(p_sem_nor.c_str(), "w")) {
+            std::fputs(texto.c_str(), f);
+            std::fclose(f);
+        }
     }
     const GltfResult sem_nor = load_gltf_mesh(p_sem_nor);
-    CHECK(!sem_nor.ok);
-    CHECK(sem_nor.erro.find("NORMAL") != std::string::npos);
+    CHECK(sem_nor.ok);
+    CHECK(sem_nor.avisos.find("normal suave gerada") != std::string::npos);
+    if (sem_nor.ok) {
+        bool unitarias = true;
+        for (std::size_t i = 0; i < sem_nor.mesh.vertex_count(); ++i) {
+            const float* v = &sem_nor.mesh.vertices[i * kMeshFloatsPerVertex];
+            const float len = std::sqrt(v[3] * v[3] + v[4] * v[4] + v[5] * v[5]);
+            if (std::fabs(len - 1.0f) > 1e-3f) unitarias = false;
+        }
+        CHECK(unitarias);
+    }
 
     // 5) versão e modo de primitiva errados
     const std::string p_v1 = "/tmp/opencode/gltf-v1.gltf";

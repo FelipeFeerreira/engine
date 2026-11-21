@@ -11,6 +11,7 @@
 
 #include <GL/glcorearb.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -56,23 +57,41 @@ const char* kVertex3DSrc = R"GLSL(
 #version 460 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 iM0;
+layout(location = 3) in vec4 iM1;
+layout(location = 4) in vec4 iM2;
+layout(location = 5) in vec4 iM3;
+layout(location = 6) in vec4 iCor;
 uniform mat4 uModel;
 uniform mat4 uViewProj;
+uniform int uInstanciado;   // 1 = matriz/cor vêm das instâncias
+uniform vec4 uCor;
 out vec3 vNormal;
 out vec3 vMundo;
+out vec4 vCor;
 void main() {
-    vNormal = mat3(uModel) * aNormal;   // normal em espaço de mundo (escala uniforme)
-    vMundo = (uModel * vec4(aPos, 1.0)).xyz;
-    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
+    mat4 M = (uInstanciado == 1) ? mat4(iM0, iM1, iM2, iM3) : uModel;
+    vCor = (uInstanciado == 1) ? iCor : uCor;
+    vNormal = mat3(M) * aNormal;   // normal em espaço de mundo (escala uniforme)
+    vMundo = (M * vec4(aPos, 1.0)).xyz;
+    gl_Position = uViewProj * M * vec4(aPos, 1.0);
 }
 )GLSL";
 
 const char* kShadowVertexSrc = R"GLSL(
 #version 460 core
 layout(location = 0) in vec3 aPos;
+layout(location = 2) in vec4 iM0;
+layout(location = 3) in vec4 iM1;
+layout(location = 4) in vec4 iM2;
+layout(location = 5) in vec4 iM3;
 uniform mat4 uModel;
 uniform mat4 uLightVP;
-void main() { gl_Position = uLightVP * uModel * vec4(aPos, 1.0); }
+uniform int uInstanciado;
+void main() {
+    mat4 M = (uInstanciado == 1) ? mat4(iM0, iM1, iM2, iM3) : uModel;
+    gl_Position = uLightVP * M * vec4(aPos, 1.0);
+}
 )GLSL";
 
 const char* kShadowFragmentSrc = R"GLSL(
@@ -85,8 +104,10 @@ const char* kFragment3DSrc = R"GLSL(
 #version 460 core
 in vec3 vNormal;
 in vec3 vMundo;
-uniform vec3 uCor;
+in vec4 vCor;              // material (rgb) + alpha
 uniform vec3 uLuzDir;      // direção em que a luz viaja
+uniform vec3 uLuz2Dir;     // segunda luz direcional (sem sombra)
+uniform float uLuz2;       // intensidade da segunda luz (0 = desligada)
 uniform float uAmbiente;   // 0..1
 uniform mat4 uLightVP;     // mundo -> espaço da luz (shadow map)
 uniform sampler2D uShadowMap;
@@ -114,10 +135,11 @@ float fator_sombra() {
 
 void main() {
     vec3 n = normalize(vNormal);
-    float ndl = max(dot(n, -normalize(uLuzDir)), 0.0);   // luz direcional difusa
+    float ndl = max(dot(n, -normalize(uLuzDir)), 0.0);        // luz 1 (com sombra)
     float sombra = fator_sombra();
-    float luz = uAmbiente + (1.0 - uAmbiente) * ndl * sombra;
-    oCor = vec4(uCor * luz, 1.0);
+    float ndl2 = max(dot(n, -normalize(uLuz2Dir)), 0.0);      // luz 2 (sem sombra)
+    float luz = uAmbiente + (1.0 - uAmbiente) * ndl * sombra + uLuz2 * ndl2;
+    oCor = vec4(vCor.rgb * luz, vCor.a);                      // material: cor + alpha
 }
 )GLSL";
 
@@ -226,6 +248,10 @@ public:
             u3_sombra_ = glGetUniformLocation(program3d_, "uShadowMap");
             u3_temsombra_ = glGetUniformLocation(program3d_, "uTemSombra");
             u3_bias_ = glGetUniformLocation(program3d_, "uBias");
+            u3_luz2dir_ = glGetUniformLocation(program3d_, "uLuz2Dir");
+            u3_luz2_ = glGetUniformLocation(program3d_, "uLuz2");
+            u3_cor4_ = glGetUniformLocation(program3d_, "uCor");
+            u3_inst_ = glGetUniformLocation(program3d_, "uInstanciado");
         }
 
         // Programa de profundidade da luz (só posição) e o FBO de sombra 1024x1024.
@@ -247,6 +273,7 @@ public:
             }
             us_model_ = glGetUniformLocation(program_shadow_, "uModel");
             us_lightvp_ = glGetUniformLocation(program_shadow_, "uLightVP");
+            us_inst_ = glGetUniformLocation(program_shadow_, "uInstanciado");
 
             glCreateTextures(GL_TEXTURE_2D, 1, &shadow_tex_);
             glTextureStorage2D(shadow_tex_, 1, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize);
@@ -289,8 +316,10 @@ public:
         if (atlas_tex_) glDeleteTextures(1, &atlas_tex_);
         for (auto& kv : meshes_) {
             if (kv.second.vao) glDeleteVertexArrays(1, &kv.second.vao);
+            if (kv.second.vao_inst) glDeleteVertexArrays(1, &kv.second.vao_inst);
             if (kv.second.vbo) glDeleteBuffers(1, &kv.second.vbo);
             if (kv.second.ebo) glDeleteBuffers(1, &kv.second.ebo);
+            if (kv.second.inst_vbo) glDeleteBuffers(1, &kv.second.inst_vbo);
         }
         meshes_.clear();
         if (shadow_fbo_) glDeleteFramebuffers(1, &shadow_fbo_);
@@ -350,13 +379,13 @@ public:
             emit_draws();
             const DrawStats so_2d = batch_.stats();
             stats_ = so_2d;
-            stats_.draw_calls += mesh_draws_frame_ + shadow_draws_frame_;
-            mesh_draws_frame_ = 0;
+            stats_.draw_calls += mesh_color_frame_ + shadow_draws_frame_;
+            mesh_color_frame_ = 0;
             shadow_draws_frame_ = 0;
         } else {
-            stats_.draw_calls = draw_calls_frame_ + mesh_draws_frame_ + shadow_draws_frame_;
+            stats_.draw_calls = draw_calls_frame_ + mesh_color_frame_ + shadow_draws_frame_;
             stats_.texture_switches = 0;
-            mesh_draws_frame_ = 0;
+            mesh_color_frame_ = 0;
             shadow_draws_frame_ = 0;
         }
         draw_calls_frame_ = 0;
@@ -469,6 +498,7 @@ public:
         glNamedBufferStorage(g.ebo,
                              static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(std::uint32_t)),
                              mesh.indices.data(), 0);
+        // VAO "simples": só posição e normal.
         glCreateVertexArrays(1, &g.vao);
         glVertexArrayVertexBuffer(g.vao, 0, g.vbo, 0, kMeshStrideBytes);
         glVertexArrayElementBuffer(g.vao, g.ebo);
@@ -478,6 +508,35 @@ public:
         glEnableVertexArrayAttrib(g.vao, 1);
         glVertexArrayAttribFormat(g.vao, 1, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float));
         glVertexArrayAttribBinding(g.vao, 1, 0);
+
+        // VAO de instância: mesma geometria + matriz e cor por instância (divisor 1).
+        glCreateBuffers(1, &g.inst_vbo);
+        g.inst_capacity = 256;
+        glNamedBufferData(g.inst_vbo,
+                          static_cast<GLsizeiptr>(g.inst_capacity * kInstanceBytes), nullptr,
+                          GL_DYNAMIC_DRAW);
+        glCreateVertexArrays(1, &g.vao_inst);
+        glVertexArrayVertexBuffer(g.vao_inst, 0, g.vbo, 0, kMeshStrideBytes);
+        glVertexArrayElementBuffer(g.vao_inst, g.ebo);
+        glEnableVertexArrayAttrib(g.vao_inst, 0);
+        glVertexArrayAttribFormat(g.vao_inst, 0, 3, GL_FLOAT, GL_FALSE, 0);
+        glVertexArrayAttribBinding(g.vao_inst, 0, 0);
+        glEnableVertexArrayAttrib(g.vao_inst, 1);
+        glVertexArrayAttribFormat(g.vao_inst, 1, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float));
+        glVertexArrayAttribBinding(g.vao_inst, 1, 0);
+        glVertexArrayVertexBuffer(g.vao_inst, 1, g.inst_vbo, 0, kInstanceBytes);
+        for (int i = 0; i < 4; ++i) {  // matriz 4x4 em 4 atributos
+            glEnableVertexArrayAttrib(g.vao_inst, 2 + i);
+            glVertexArrayAttribFormat(g.vao_inst, 2 + i, 4, GL_FLOAT, GL_FALSE,
+                                      i * 4 * sizeof(float));
+            glVertexArrayAttribBinding(g.vao_inst, 2 + i, 1);
+            glVertexArrayBindingDivisor(g.vao_inst, 1, 1);
+        }
+        glEnableVertexArrayAttrib(g.vao_inst, 6);  // cor + alpha
+        glVertexArrayAttribFormat(g.vao_inst, 6, 4, GL_FLOAT, GL_FALSE, 16 * sizeof(float));
+        glVertexArrayAttribBinding(g.vao_inst, 6, 1);
+        glVertexArrayBindingDivisor(g.vao_inst, 1, 1);
+
         const std::uint32_t id = next_mesh_++;
         meshes_[id] = g;
         ENG_INFO("render", "mesh %u: %zu vertices, %zu indices", id, mesh.vertex_count(),
@@ -488,11 +547,8 @@ public:
     bool begin_3d(const Camera3D& cam) override {
         if (!program3d_) return false;
         cam3d_ = cam;
-        glUseProgram(program3d_);
-        const Mat4 vp = cam.view_proj();
-        glUniformMatrix4fv(u3_viewproj_, 1, GL_FALSE, &vp[0][0]);
-        glUniform3f(u3_luz_, -0.5f, -1.0f, -0.35f);  // luz de cima e de frente
-        glUniform1f(u3_amb_, 0.22f);
+        frame_op_.clear();
+        frame_tr_.clear();
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
         glDepthMask(GL_TRUE);
@@ -501,12 +557,17 @@ public:
     }
 
     void draw_mesh(std::uint32_t mesh_id, const Mat4& model, const Color& cor) override {
-        if (meshes_.find(mesh_id) == meshes_.end()) return;
-        // Guarda para desenhar duas vezes (profundidade da luz e cor). Conta a chamada
-        // da passada de cor; a da sombra é contada junto no fim.
-        frame_meshes_.push_back(MeshDraw{mesh_id, model, cor});
-        ++mesh_draws_frame_;
-        ++stats_.draw_calls;
+        MeshInstance mi;
+        mi.model = model;
+        mi.cor = cor;
+        mi.alpha = cor.a;
+        registrar(mesh_id, &mi, 1);
+    }
+
+    void draw_mesh_instanced(std::uint32_t mesh_id, const MeshInstance* dados,
+                             std::size_t n) override {
+        if (!dados || n == 0) return;
+        registrar(mesh_id, dados, n);
     }
 
     void set_shadow_enabled(bool on) override {
@@ -514,12 +575,21 @@ public:
         ENG_INFO("render", "sombra %s", on ? "ligada" : "desligada");
     }
 
+    void set_second_light(float intensidade) override {
+        luz2_ = intensidade < 0.0f ? 0.0f : intensidade;
+    }
+
+    void finish() override { glFinish(); }
+
     void end_3d() override {
+        ordenar_transparentes();
         desenhar_sombra();
         desenhar_cor();
-
-        frame_meshes_.clear();
+        frame_op_.clear();
+        frame_tr_.clear();
         glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
         glBindVertexArray(0);
     }
 
@@ -613,15 +683,97 @@ private:
     }
 
 private:
-    struct MeshDraw {
-        std::uint32_t mesh = 0;
-        Mat4 model{1.0f};
-        Color cor{};
+    struct MeshGpu {
+        GLuint vao = 0;
+        GLuint vao_inst = 0;
+        GLuint vbo = 0;
+        GLuint ebo = 0;
+        GLuint inst_vbo = 0;
+        std::size_t inst_capacity = 0;
+        GLsizei index_count = 0;
     };
 
+    static constexpr int kInstanceFloats = 20;  // mat4 (16) + cor rgba (4)
+    static constexpr int kInstanceBytes = kInstanceFloats * 4;
+
+    struct Chunk {
+        std::uint32_t mesh = 0;
+        std::vector<MeshInstance> inst;
+        float dist = 0.0f;  // só para transparência
+    };
+
+    void registrar(std::uint32_t mesh, const MeshInstance* dados, std::size_t n) {
+        if (meshes_.find(mesh) == meshes_.end()) return;
+        if (n == 1 && dados[0].alpha >= 0.999f) {
+            // Uma chamada de draw_mesh = um chunk = uma chamada de desenho (sem juntar:
+            // o número medido tem que ser o número de glDraw* emitidos).
+            Chunk c;
+            c.mesh = mesh;
+            c.inst.push_back(dados[0]);
+            frame_op_.push_back(std::move(c));
+            return;
+        }
+        bool todos_opacos = true;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (dados[i].alpha < 0.999f) todos_opacos = false;
+        }
+        if (todos_opacos) {
+            Chunk c;
+            c.mesh = mesh;
+            for (std::size_t i = 0; i < n; ++i) c.inst.push_back(dados[i]);
+            frame_op_.push_back(std::move(c));
+            return;
+        }
+        // Transparente: 1 objeto por chunk (a ordem é decidida no end_3d).
+        for (std::size_t i = 0; i < n; ++i) {
+            Chunk c;
+            c.mesh = mesh;
+            c.inst.push_back(dados[i]);
+            const Vec3 p(dados[i].model[3]);
+            c.dist = glm::length(p - cam3d_.eye());
+            frame_tr_.push_back(std::move(c));
+        }
+    }
+
+    void ordenar_transparentes() {
+        // De trás para frente: quem está mais longe da câmera desenha primeiro.
+        std::stable_sort(frame_tr_.begin(), frame_tr_.end(),
+                         [](const Chunk& a, const Chunk& b) { return a.dist > b.dist; });
+    }
+
+    void enviar_instancias(MeshGpu& g, const std::vector<MeshInstance>& inst, bool sombra) {
+        if (inst.size() > g.inst_capacity) {
+            g.inst_capacity = inst.size() * 2;
+            glNamedBufferData(g.inst_vbo,
+                              static_cast<GLsizeiptr>(g.inst_capacity * kInstanceBytes), nullptr,
+                              GL_DYNAMIC_DRAW);
+        }
+        std::vector<float> buf(inst.size() * kInstanceFloats);
+        for (std::size_t i = 0; i < inst.size(); ++i) {
+            float* d = &buf[i * kInstanceFloats];
+            const Mat4& m = inst[i].model;
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < 4; ++r) d[c * 4 + r] = m[c][r];
+            }
+            d[16] = inst[i].cor.r;
+            d[17] = inst[i].cor.g;
+            d[18] = inst[i].cor.b;
+            d[19] = inst[i].alpha;
+        }
+        glNamedBufferSubData(g.inst_vbo, 0, static_cast<GLsizeiptr>(buf.size() * sizeof(float)),
+                             buf.data());
+        glBindVertexArray(g.vao_inst);
+        glDrawElementsInstanced(GL_TRIANGLES, g.index_count, GL_UNSIGNED_INT, nullptr,
+                                static_cast<GLsizei>(inst.size()));
+        if (sombra) {
+            ++shadow_draws_frame_;
+        } else {
+            ++mesh_color_frame_;
+        }
+    }
+
     void desenhar_sombra() {
-        if (!shadow_enabled_ || frame_meshes_.empty() || !shadow_fbo_ || !program_shadow_) return;
-        // Matriz da luz: olha para a origem vindo do lado oposto ao da direção da luz.
+        if (!shadow_enabled_ || frame_op_.empty() || !shadow_fbo_ || !program_shadow_) return;
         const Vec3 dir = glm::normalize(Vec3(-0.55f, -1.0f, -0.35f));
         const Vec3 olho = -dir * 18.0f;
         const Mat4 v = glm::lookAt(olho, Vec3(0.0f), Vec3(0.0f, 1.0f, 0.0f));
@@ -634,45 +786,61 @@ private:
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
         glDepthMask(GL_TRUE);
-        // Offset evita "acne" (a própria superfície se sombreando).
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(2.0f, 4.0f);
         glUseProgram(program_shadow_);
         glUniformMatrix4fv(us_lightvp_, 1, GL_FALSE, &light_vp_[0][0]);
-        for (const MeshDraw& d : frame_meshes_) {
-            const auto it = meshes_.find(d.mesh);
+        glUniform1i(us_inst_, 1);
+        for (const Chunk& c : frame_op_) {
+            const auto it = meshes_.find(c.mesh);
             if (it == meshes_.end()) continue;
-            glUniformMatrix4fv(us_model_, 1, GL_FALSE, &d.model[0][0]);
-            glBindVertexArray(it->second.vao);
-            glDrawElements(GL_TRIANGLES, it->second.index_count, GL_UNSIGNED_INT, nullptr);
-            ++shadow_draws_frame_;
+            enviar_instancias(it->second, c.inst, true);
         }
         glDisable(GL_POLYGON_OFFSET_FILL);
-
-        // Volta para o alvo de cor (FBO do editor) com o viewport dele.
         glBindFramebuffer(GL_FRAMEBUFFER, target_active_ ? target_fbo_ : 0);
         glViewport(0, 0, target_w_ > 0 ? target_w_ : 1280, target_h_ > 0 ? target_h_ : 720);
     }
 
-    void desenhar_cor() {
-        if (frame_meshes_.empty() || !program3d_) return;
+    void preparar_cor() {
         glUseProgram(program3d_);
         const Mat4 vp = cam3d_.view_proj();
         glUniformMatrix4fv(u3_viewproj_, 1, GL_FALSE, &vp[0][0]);
         glUniformMatrix4fv(u3_lightvp_, 1, GL_FALSE, &light_vp_[0][0]);
         glUniform3f(u3_luz_, -0.55f, -1.0f, -0.35f);
+        glUniform3f(u3_luz2dir_, 0.35f, -0.5f, -1.0f);  // segunda luz, da frente
+        glUniform1f(u3_luz2_, luz2_);
         glUniform1f(u3_amb_, 0.22f);
         glUniform1i(u3_temsombra_, shadow_enabled_ ? 1 : 0);
         glUniform1f(u3_bias_, 0.0025f);
         glBindTextureUnit(1, shadow_tex_);
         glUniform1i(u3_sombra_, 1);
-        for (const MeshDraw& d : frame_meshes_) {
-            const auto it = meshes_.find(d.mesh);
+    }
+
+    void desenhar_cor() {
+        if ((frame_op_.empty() && frame_tr_.empty()) || !program3d_) return;
+        preparar_cor();
+        // Opacos: teste e escrita de profundidade normais.
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        glUniform1i(u3_inst_, 1);
+        for (const Chunk& c : frame_op_) {
+            const auto it = meshes_.find(c.mesh);
             if (it == meshes_.end()) continue;
-            glUniformMatrix4fv(u3_model_, 1, GL_FALSE, &d.model[0][0]);
-            glUniform3f(u3_cor_, d.cor.r, d.cor.g, d.cor.b);
-            glBindVertexArray(it->second.vao);
-            glDrawElements(GL_TRIANGLES, it->second.index_count, GL_UNSIGNED_INT, nullptr);
+            enviar_instancias(it->second, c.inst, false);
+        }
+        // Transparentes: já ordenados de trás para frente, sem escrever profundidade.
+        if (!frame_tr_.empty()) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+            for (const Chunk& c : frame_tr_) {
+                const auto it = meshes_.find(c.mesh);
+                if (it == meshes_.end()) continue;
+                enviar_instancias(it->second, c.inst, false);
+            }
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
         }
     }
 
@@ -701,6 +869,11 @@ private:
     GLint u3_sombra_ = -1;
     GLint u3_temsombra_ = -1;
     GLint u3_bias_ = -1;
+    GLint u3_luz2dir_ = -1;
+    GLint u3_luz2_ = -1;
+    GLint u3_cor4_ = -1;
+    GLint u3_inst_ = -1;
+    GLint us_inst_ = -1;
     GLuint depth_rb_ = 0;
     GLuint program_shadow_ = 0;
     GLint us_model_ = -1;
@@ -710,16 +883,12 @@ private:
     Mat4 light_vp_{1.0f};
     bool shadow_enabled_ = true;
     int shadow_draws_frame_ = 0;
-    std::vector<MeshDraw> frame_meshes_;
-    int mesh_draws_frame_ = 0;
+    std::vector<Chunk> frame_op_;
+    std::vector<Chunk> frame_tr_;
+    float luz2_ = 0.35f;
+    int mesh_color_frame_ = 0;
     std::uint32_t next_mesh_ = 1;
     Camera3D cam3d_;
-    struct MeshGpu {
-        GLuint vao = 0;
-        GLuint vbo = 0;
-        GLuint ebo = 0;
-        GLsizei index_count = 0;
-    };
     std::unordered_map<std::uint32_t, MeshGpu> meshes_;
     std::unordered_map<TextureId, GLuint> textures_;
     GLuint target_fbo_ = 0;

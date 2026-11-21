@@ -57,7 +57,7 @@ if(ENGINE_GL_INCLUDE_DIR AND SDL3_FOUND)
   endif()
 
   # Editor (M3a): ImGui + backend SDL3/OpenGL3.
-  target_sources(engine PRIVATE src/editor/editor_app.cpp ${IMGUI_SRC})
+  target_sources(engine PRIVATE src/editor/editor_app.cpp src/bench/bench.cpp ${IMGUI_SRC})
   target_compile_definitions(engine PRIVATE ENGINE_HAVE_EDITOR ENGINE_IMGUI_SYSTEM_GL)
   target_include_directories(engine PRIVATE ${IMGUI_DIR} ${IMGUI_DIR}/backends)
 
