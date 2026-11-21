@@ -23,7 +23,9 @@ public:
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-        window_ = SDL_CreateWindow(title, width, height, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
+        // Sem RESIZABLE até existir glViewport + camera.set_viewport no evento de resize:
+        // redimensionar hoje distorce a cena (achado do Revisor).
+        window_ = SDL_CreateWindow(title, width, height, SDL_WINDOW_OPENGL);
         if (!window_) {
             ENG_ERROR("platform", "SDL_CreateWindow falhou: %s", SDL_GetError());
             return false;
@@ -34,7 +36,7 @@ public:
                      SDL_GetError());
             SDL_GL_ResetAttributes();
             SDL_DestroyWindow(window_);
-            window_ = SDL_CreateWindow(title, width, height, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
+            window_ = SDL_CreateWindow(title, width, height, SDL_WINDOW_OPENGL);
             gl_ = window_ ? SDL_GL_CreateContext(window_) : nullptr;
         }
         if (!gl_) {
@@ -60,6 +62,7 @@ public:
         in.just_pressed[static_cast<int>(Action::ToggleDebug)] =
             keys[SDL_SCANCODE_F1] && !prev_debug_;
 
+        prev_debug_ = keys[SDL_SCANCODE_F1];  // antes ficava sempre false
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) in.quit = true;

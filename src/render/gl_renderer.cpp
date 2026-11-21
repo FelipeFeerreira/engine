@@ -110,18 +110,9 @@ public:
         glTextureParameteri(atlas_tex_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTextureParameteri(atlas_tex_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-        // Vértices: capacidade fixa, storage imutável, reescrita com subData.
-        const GLsizeiptr vbo_bytes = static_cast<GLsizeiptr>(max_quads_ * kQuadVertices *
-                                                             sizeof(SpriteVertex));
-        glCreateBuffers(1, &vbo_);
-        glNamedBufferStorage(vbo_, vbo_bytes, nullptr, GL_DYNAMIC_STORAGE_BIT);
-
-        // Índices: o padrão do quad nunca muda, sobe uma vez.
-        std::vector<std::uint32_t> idx(max_quads_ * kQuadIndices);
-        SpriteBatch::fill_quad_indices(idx.data(), max_quads_);
-        glCreateBuffers(1, &ebo_);
-        glNamedBufferStorage(ebo_, static_cast<GLsizeiptr>(idx.size() * sizeof(std::uint32_t)),
-                             idx.data(), 0);
+        // Vértices e índices crescem conforme a cena: a capacidade fixa cortava
+        // silenciosamente qualquer cena acima de 16.384 quads (achado do Revisor).
+        ensure_capacity(max_quads_);
 
         glCreateVertexArrays(1, &vao_);
         glVertexArrayVertexBuffer(vao_, 0, vbo_, 0, sizeof(SpriteVertex));
@@ -216,6 +207,7 @@ public:
     const char* name() const override { return "gl46"; }
 
     bool read_pixel(int x, int y, std::uint8_t rgba[4]) override {
+        if (program_ == 0 || !rgba) return false;  // renderer sem init não tem o que ler
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
         return true;
@@ -254,15 +246,33 @@ public:
     }
 
 private:
+    // Cresce o par VBO/EBO em potência de dois até caber `quads` da cena.
+    void ensure_capacity(std::size_t quads) {
+        if (quads <= capacity_quads_ && vbo_ != 0 && ebo_ != 0) return;
+        std::size_t cap = capacity_quads_ > 0 ? capacity_quads_ : 1024;
+        while (cap < quads) cap *= 2;
+        vbo_bytes_ = static_cast<GLsizeiptr>(cap * kQuadVertices * sizeof(SpriteVertex));
+        std::vector<std::uint32_t> idx(cap * kQuadIndices);
+        SpriteBatch::fill_quad_indices(idx.data(), cap);
+        if (vbo_ == 0) glCreateBuffers(1, &vbo_);
+        if (ebo_ == 0) glCreateBuffers(1, &ebo_);
+        glNamedBufferData(vbo_, vbo_bytes_, nullptr, GL_DYNAMIC_DRAW);
+        glNamedBufferData(ebo_, static_cast<GLsizeiptr>(idx.size() * sizeof(std::uint32_t)),
+                          idx.data(), GL_STATIC_DRAW);
+        capacity_quads_ = cap;
+        ENG_INFO("render", "buffers: %zu quads (%.1f MB de vértices)", capacity_quads_,
+                 static_cast<double>(vbo_bytes_) / (1024.0 * 1024.0));
+    }
+
     void emit_draws() {
         const auto& verts = batch_.vertices();
         const auto& ranges = batch_.ranges();
         if (ranges.empty()) return;
-        if (verts.size() > max_quads_ * kQuadVertices) {
-            ENG_ERROR("render", "faixa maior que a capacidade do VBO (%zu vértices)",
-                      verts.size());
-            return;
-        }
+        const std::size_t quads = verts.size() / kQuadVertices;
+        ensure_capacity(quads);
+        // Orfandade antes do upload: evita o driver esperar o frame anterior terminar
+        // de ler o VBO (o "sync implícito" que o Revisor apontou).
+        glNamedBufferData(vbo_, static_cast<GLsizeiptr>(vbo_bytes_), nullptr, GL_DYNAMIC_DRAW);
         glNamedBufferSubData(vbo_, 0,
                              static_cast<GLsizeiptr>(verts.size() * sizeof(SpriteVertex)),
                              verts.data());
@@ -285,7 +295,9 @@ private:
         return it != textures_.end() ? it->second : atlas_tex_;
     }
 
-    static constexpr std::size_t max_quads_ = 16384;
+    static constexpr std::size_t max_quads_ = 16384;  // faixa inicial; cresce sob demanda
+    std::size_t capacity_quads_ = 0;
+    GLsizeiptr vbo_bytes_ = 0;
 
     SpriteBatch batch_{max_quads_};
     Camera2D camera_;

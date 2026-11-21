@@ -544,6 +544,30 @@ void test_editor_estado() {
     CHECK(!ed.playing());
 }
 
+
+// O lado de saída do rebote: a classe de erro que já apareceu duas vezes neste código
+// (a bola sendo jogada para o lado do paddle errado). O Revisor pediu este teste.
+void test_pong_bounce_side() {
+    eng::PongWorld w;
+    w.start_play();
+    const float dt = 1.0f / 60.0f;
+    int rebotes_vistos = 0;
+    int errados = 0;
+    int bounces_antes = 0;
+    for (int i = 0; i < 6000 && w.phase() == eng::PongPhase::Playing; ++i) {
+        w.tick(dt, w.auto_axis());
+        if (w.bounces() > bounces_antes) {
+            ++rebotes_vistos;
+            bounces_antes = w.bounces();
+            const float x = w.ball_pos().x;
+            const float vx = w.ball_vel().x;
+            // Depois do rebote a bola está fora da linha do paddle e voltando para o centro.
+            if (x * vx >= 0.0f || std::fabs(x) < w.paddle_x) ++errados;
+        }
+    }
+    CHECK(rebotes_vistos > 10);
+    CHECK(errados == 0);
+}
 }  // namespace
 
 int main() {
@@ -555,6 +579,7 @@ int main() {
     test_input();
     test_collision();
     test_pong();
+    test_pong_bounce_side();
     test_camera2d();
     test_atlas();
     test_sprite_batch();

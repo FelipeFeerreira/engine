@@ -101,9 +101,10 @@ int run_game(const GameOptions& opts) {
         // No headless quem "aperta" para começar é o bot; na janela, o jogador.
         if (world.phase() == PongPhase::Title) axis = opts.windowed ? axis : 1.0f;
         // Fim de partida: espaço recomeça (o Jump do ActionMap).
+        // Só um toque NOVO reinicia: quem está segurando W/S no ponto final ficava
+        // reiniciando na hora e a tela de fim nunca aparecia (achado do Revisor).
         if (opts.windowed && world.phase() == PongPhase::Over &&
-            (input.just_pressed[static_cast<int>(Action::Jump)] ||
-             input.held[static_cast<int>(Action::Jump)] || axis != 0.0f)) {
+            input.just_pressed[static_cast<int>(Action::Jump)]) {
             world.reset_match();
         }
 
