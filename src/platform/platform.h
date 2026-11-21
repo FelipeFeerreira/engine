@@ -24,6 +24,8 @@ public:
     virtual void present() = 0;
     virtual void shutdown() = 0;
     virtual const char* name() const = 0;
+    // Só a janela tem vsync; headless ignora. Serve para medir frame sem o teto de 16,6 ms.
+    virtual void set_vsync(bool on) { (void)on; }
 };
 
 IPlatform* create_headless_platform(int frames_until_quit);

@@ -1,7 +1,16 @@
-// Smoke do M1: roda o loop de passo fixo sem tela (headless), mede cada frame
-// e grava logs/frame.csv. É o número que vai para o README.
+// Entry point. Modos:
+//   ./build/engine [frames]                 -> smoke headless do M1 (loop, arena, CSV)
+//   ./build/engine sprites N [frames]       -> headless com cena: N sprites, sem GPU
+//   ./build/engine window [frames]          -> janela + GL 4.6, só limpa (prova do M1)
+//   ./build/engine window sprites N [frames]-> janela + GL, desenha N sprites
+//   ./build/engine crash                    -> prova o handler de crash
+// Flags: --naive (1 chamada de desenho por sprite, para o A/B do batch)
+//        --vsync-off (mede frame sem o teto de 16,6 ms)
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #include "core/arena.h"
 #include "core/fatal.h"
@@ -9,30 +18,87 @@
 #include "core/loop.h"
 #include "core/profiler.h"
 #include "platform/platform.h"
+#include "render/IRenderer.h"
+#include "render/demo_scene.h"
 
 namespace {
-struct World {
-    double x = 0.0;
+
+// Cor de clear do M1 (0.08,0.09,0.12 -> lida como 20,23,31,255).
+const eng::Color kClearColor{0.08f, 0.09f, 0.12f, 1.0f};
+
+struct Args {
+    bool janela = false;
+    bool cena = false;
+    bool naive = false;
+    bool vsync = true;
+    bool provar_crash = false;
+    bool frames_explicito = false;
+    int frames = 600;
+    int sprites = 0;
 };
 
-void tick(World& w, eng::Arena& frame_arena) {
-    w.x += 1.0 / 60.0;
-    // alocação por tick, solta no fim do frame: prova que a arena aguenta o laço
-    (void)frame_arena.alloc(64, 16);
+Args parse_args(int argc, char** argv) {
+    Args a;
+    bool esperando_sprites = false;
+    for (int i = 1; i < argc; ++i) {
+        const char* t = argv[i];
+        if (std::strcmp(t, "window") == 0) {
+            a.janela = true;
+        } else if (std::strcmp(t, "sprites") == 0) {
+            a.cena = true;
+            esperando_sprites = true;
+        } else if (std::strcmp(t, "crash") == 0) {
+            a.provar_crash = true;
+        } else if (std::strcmp(t, "--naive") == 0) {
+            a.naive = true;
+        } else if (std::strcmp(t, "--vsync-off") == 0) {
+            a.vsync = false;
+        } else if (t[0] >= '0' && t[0] <= '9') {
+            const int n = std::atoi(t);
+            if (esperando_sprites) {
+                a.sprites = n;
+                esperando_sprites = false;
+            } else {
+                a.frames = n;
+                a.frames_explicito = true;
+            }
+        } else {
+            std::fprintf(stderr, "argumento ignorado: %s\n", t);
+        }
+    }
+    if (a.cena && a.sprites <= 0) a.sprites = 1000;
+    if (!a.frames_explicito) a.frames = a.janela ? 180 : 600;
+    if (a.frames <= 0) a.frames = a.janela ? 180 : 600;
+    return a;
 }
+
+// Quantos pixels do framebuffer saíram da cor de clear: prova que o sprite chegou na
+// tela, e não só que a chamada de desenho foi emitida.
+long long count_covered_pixels(eng::IRenderer& r, int w, int h) {
+    std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4, 0);
+    if (!r.read_region(0, 0, w, h, px.data())) return -1;
+    const int cr = static_cast<int>(kClearColor.r * 255.0f + 0.5f);
+    const int cg = static_cast<int>(kClearColor.g * 255.0f + 0.5f);
+    const int cb = static_cast<int>(kClearColor.b * 255.0f + 0.5f);
+    long long n = 0;
+    for (std::size_t i = 0; i < px.size(); i += 4) {
+        const int dr = std::abs(static_cast<int>(px[i + 0]) - cr);
+        const int dg = std::abs(static_cast<int>(px[i + 1]) - cg);
+        const int db = std::abs(static_cast<int>(px[i + 2]) - cb);
+        if (dr + dg + db > 6) ++n;
+    }
+    return n;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    // modos: (vazio) headless N frames | "crash" prova do handler | "window [frames]" janela real
-    const bool modo_janela = (argc > 1 && std::strcmp(argv[1], "window") == 0);
-    const bool provar_crash = (argc > 1 && std::strcmp(argv[1], "crash") == 0);
-    int frames_alvo = 600;
-    const int arg_frames = modo_janela ? 2 : 1;
-    if (argc > arg_frames) frames_alvo = std::atoi(argv[arg_frames]);
-    if (frames_alvo <= 0) frames_alvo = modo_janela ? 180 : 600;
+    const Args args = parse_args(argc, argv);
+    const int width = 1280;
+    const int height = 720;
 
     eng::install_crash_handler("logs/crash.log");
-    if (provar_crash) {
+    if (args.provar_crash) {
         ENG_INFO("main", "prova de assert/crash: vou abortar de proposito");
         eng::fatal_abort("prova-de-crash", __FILE__, __LINE__);
     }
@@ -46,54 +112,126 @@ int main(int argc, char** argv) {
     eng::FixedStepLoop loop(60.0, 5);
     eng::Arena frame_arena(4u << 20);
     eng::InputState input{};
-    World world;
 
-    eng::IPlatform* platform = modo_janela ? eng::create_sdl3_platform()
-                                           : eng::create_headless_platform(frames_alvo);
+    eng::IPlatform* platform =
+        args.janela ? eng::create_sdl3_platform() : eng::create_headless_platform(args.frames);
     if (!platform) {
         ENG_ERROR("main", "modo janela pedido, mas o binario foi compilado sem SDL3");
         return 2;
     }
-    ENG_INFO("main", "plataforma: %s | %d frames alvo | tick %.4f s",
-             platform->name(), frames_alvo, loop.tick_seconds());
-    if (!platform->init("engine", 1280, 720)) {
+    ENG_INFO("main", "plataforma: %s | %d frames alvo | tick %.4f s | sprites %d%s%s",
+             platform->name(), args.frames, loop.tick_seconds(), args.sprites,
+             args.naive ? " | batch desligado" : "", args.vsync ? "" : " | vsync off");
+    if (!platform->init("engine", width, height)) {
         ENG_ERROR("main", "init da plataforma falhou");
         return 1;
     }
+    platform->set_vsync(args.vsync);
 
-    // headless usa tempo sintético (roda em segundos); janela usa o relógio real
+    // Renderer: GL na janela, nulo no headless. O jogo só conhece IRenderer.
+    eng::IRenderer* renderer = nullptr;
+    if (args.janela) {
+        renderer = eng::create_gl_renderer();
+        if (!renderer) {
+            ENG_WARN("main", "binario sem backend GL: a janela vai ficar sem desenho");
+        }
+    } else if (args.cena) {
+        renderer = eng::create_null_renderer();
+    }
+    if (renderer) {
+        if (!renderer->init(width, height)) {
+            ENG_ERROR("main", "init do renderer (%s) falhou", renderer->name());
+            renderer->shutdown();
+            delete renderer;
+            renderer = nullptr;
+            platform->shutdown();
+            delete platform;
+            return 1;
+        }
+        renderer->set_batch_enabled(!args.naive);
+        ENG_INFO("main", "renderer: %s | batch %s", renderer->name(),
+                 args.naive ? "desligado" : "ligado");
+    }
+
+    eng::Camera2D camera(static_cast<float>(width), static_cast<float>(height));
+    const std::vector<eng::Sprite> cena =
+        eng::make_demo_scene(args.sprites, static_cast<float>(width), static_cast<float>(height));
+
     const double dt_simulado = 1.0 / 60.0;
     long long ticks = 0;
     int frames = 0;
     double ultimo_frame_ms = eng::now_ms();
     double dt_real = 1.0 / 60.0;
-    for (; frames < frames_alvo && !input.quit; ++frames) {
+    const int probe_frame = args.frames > 31 ? 30 : args.frames - 1;
+    long long cobertura = -1;
+    unsigned char pixel_probe[4] = {0, 0, 0, 0};
+
+    for (; frames < args.frames && !input.quit; ++frames) {
         profiler.begin_frame();
 
-        const eng::StepPlan plan = loop.advance(modo_janela ? dt_real : dt_simulado);
+        const eng::StepPlan plan = loop.advance(args.janela ? dt_real : dt_simulado);
         const double t0 = eng::now_ms();
         for (int i = 0; i < plan.steps; ++i) {
-            tick(world, frame_arena);
+            (void)frame_arena.alloc(64, 16);
             ++ticks;
         }
         profiler.set_tick_ms(eng::now_ms() - t0);
 
         const double r0 = eng::now_ms();
-        (void)frame_arena.alloc(256, 16);  // "render" stub
+        (void)frame_arena.alloc(256, 16);  // parte fixa do "render" do M1
+        if (renderer) {
+            // pan lento: prova que a cena é redesenhada a cada frame
+            camera.set_position(eng::Vec2(20.0f * std::sin(static_cast<float>(frames) * 0.02f),
+                                          10.0f * std::cos(static_cast<float>(frames) * 0.017f)));
+            renderer->begin_frame();
+            renderer->clear(kClearColor);
+            renderer->set_camera(camera);
+            for (const eng::Sprite& s : cena) renderer->draw_sprite(s);
+            renderer->end_frame();
+            if (frames == probe_frame) {
+                cobertura = count_covered_pixels(*renderer, width, height);
+                if (cobertura >= 0) {
+                    // sonda pontual: canto vazio (10,10) e centro da tela
+                    renderer->read_pixel(10, 10, pixel_probe);
+                    unsigned char centro[4] = {0, 0, 0, 0};
+                    renderer->read_pixel(width / 2, height / 2, centro);
+                    ENG_INFO("main", "pixel (10,10)=%u,%u,%u,%u | centro=%u,%u,%u,%u",
+                             pixel_probe[0], pixel_probe[1], pixel_probe[2], pixel_probe[3],
+                             centro[0], centro[1], centro[2], centro[3]);
+                }
+            }
+        }
         profiler.set_render_ms(eng::now_ms() - r0);
         profiler.set_memory_kb(static_cast<long>(frame_arena.used() / 1024));
-        profiler.set_counters(0, 1);
+        if (renderer) {
+            profiler.set_counters(renderer->stats().draw_calls,
+                                  static_cast<int>(renderer->stats().sprites));
+        } else {
+            profiler.set_counters(0, 1);
+        }
 
         platform->pump(input);
         platform->present();
         frame_arena.reset();
 
         profiler.end_frame();
-        if (modo_janela) {
+        if (args.janela) {
             const double agora = eng::now_ms();
             dt_real = (agora - ultimo_frame_ms) / 1000.0;
             ultimo_frame_ms = agora;
         }
+    }
+
+    if (renderer) {
+        const eng::DrawStats st = renderer->stats();
+        ENG_INFO("main",
+                 "render: %d chamadas | %zu sprites | %zu vertices | %zu indices | "
+                 "primitivas do driver %u | cobertura %lld px de %d",
+                 st.draw_calls, st.sprites, st.vertices, st.indices,
+                 renderer->driver_primitives(), cobertura, width * height);
+        renderer->shutdown();
+        delete renderer;
+        renderer = nullptr;
     }
 
     platform->shutdown();
@@ -105,5 +243,5 @@ int main(int argc, char** argv) {
              profiler.avg_frame_ms(), profiler.max_frame_ms());
     if (csv) std::fclose(csv);
     eng::log_close();
-    return frames == frames_alvo ? 0 : 0;
+    return frames == args.frames ? 0 : 0;
 }

@@ -10,9 +10,10 @@ Roda **com janela** neste PC: SDL3 + OpenGL 4.6 Core (Mesa 26.0.8, Intel UHD 630
 
 ```sh
 make                     # build/engine e build/engine_tests
-make test                # 38 checagens do núcleo
+make test                # 100 checagens (núcleo + render)
 make run                 # 600 frames headless -> logs/frame.csv e logs/engine.log
 ./build/engine window 300   # janela real (ESC fecha), com CSV de frame
+./build/engine window sprites 10000 60   # demonstração do batch (--naive compara)
 ./build/engine crash     # prova o handler de crash: logs/crash.log com backtrace
 ```
 
@@ -39,7 +40,7 @@ Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificá
 
 Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificável no Windows** — CI não tem tela.
 
-## Números medidos (Release `-O2`, headless, g++ 15.2, 20/11/2026)
+## Números medidos (RelWithDebInfo, UHD 630 + Mesa 26.0.8, 21/11/2026)
 
 | Medida | Valor |
 |---|---|
@@ -49,15 +50,18 @@ Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificá
 | 6.000 frames | 6.000 ticks, **0 passos descartados**, max 5,46 µs |
 | Teto do loop (3 s de trava, teto 5) | 5 passos executados, 175 descartados, sem espiral (teste `test_loop_cap`) |
 | Arena | 100 mil alocações de 32 B em 8 MB, OOM devolve `nullptr` |
-| Testes do núcleo | **38/38** |
+| Testes | **100/100** (M1 núcleo + render) |
+
+| **10.000 sprites em 1 chamada** | **4,47 ms**/frame sem vsync (batch) x **70,87 ms** em 10.000 chamadas (`--naive`) — mesmos 776.216 px |
 
 ## Estrutura
 
 | Pasta | O que tem |
 |---|---|
 | `src/core` | log, fatal/assert, arena, loop de passo fixo, profiler |
-| `src/platform` | interface + backend `headless` + backend SDL3 (compila só com `ENGINE_HAVE_SDL3`) |
-| `tests` | 38 checagens do núcleo, sem framework externo |
+| `src/platform` | interface + backend `headless` + backend SDL3 |
+| `src/render` | `IRenderer`, sprite batch, atlas, câmera 2D, cena demo, backend GL 4.6 e nulo |
+| `tests` | 100 checagens (núcleo + render), sem framework externo |
 | `third_party/glm` | glm 1.0.1 vendorizado (header-only) — não instala nada no sistema |
 
 ## Pendências do M1

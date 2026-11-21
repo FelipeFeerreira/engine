@@ -1,0 +1,293 @@
+// Backend OpenGL 4.6 core (ADR-001). É o único arquivo do projeto que pode falar GL.
+//
+// Chamada por frame: begin_frame -> set_camera -> clear -> draw_sprite xN -> end_frame.
+// end_frame sobe os vértices de uma vez e emite **uma** chamada de desenho por faixa
+// do batch (10 mil sprites com o mesmo atlas = 1 glDrawElements).
+#define GL_GLEXT_PROTOTYPES 1
+
+#include "render/IRenderer.h"
+
+#if defined(ENGINE_HAVE_GL)
+
+#include <GL/glcorearb.h>
+
+#include <cstddef>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "core/log.h"
+#include "render/atlas.h"
+#include "render/sprite_batch.h"
+
+namespace eng {
+namespace {
+
+const char* kVertexSrc = R"GLSL(
+#version 460 core
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUV;
+layout(location = 2) in vec4 aColor;
+uniform mat4 uViewProj;
+out vec2 vUV;
+out vec4 vColor;
+void main() {
+    vUV = aUV;
+    vColor = aColor;
+    gl_Position = uViewProj * vec4(aPos, 0.0, 1.0);
+}
+)GLSL";
+
+const char* kFragmentSrc = R"GLSL(
+#version 460 core
+in vec2 vUV;
+in vec4 vColor;
+uniform sampler2D uTex;
+out vec4 oColor;
+void main() {
+    oColor = texture(uTex, vUV) * vColor;
+}
+)GLSL";
+
+GLuint compilar(GLenum tipo, const char* src) {
+    const GLuint sh = glCreateShader(tipo);
+    glShaderSource(sh, 1, &src, nullptr);
+    glCompileShader(sh);
+    GLint ok = 0;
+    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[1024] = {};
+        glGetShaderInfoLog(sh, sizeof log, nullptr, log);
+        ENG_ERROR("render", "shader %u nao compilou: %s", tipo, log);
+        glDeleteShader(sh);
+        return 0;
+    }
+    return sh;
+}
+
+class GlRenderer final : public IRenderer {
+public:
+    bool init(int width, int height) override {
+        width_ = width;
+        height_ = height;
+        const auto* ver = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        if (!ver) {
+            ENG_ERROR("render", "sem contexto GL corrente; backend GL nao pode iniciar");
+            return false;
+        }
+        ENG_INFO("render", "backend GL em %s", ver);
+
+        const GLuint vs = compilar(GL_VERTEX_SHADER, kVertexSrc);
+        const GLuint fs = compilar(GL_FRAGMENT_SHADER, kFragmentSrc);
+        if (!vs || !fs) return false;
+        program_ = glCreateProgram();
+        glAttachShader(program_, vs);
+        glAttachShader(program_, fs);
+        glLinkProgram(program_);
+        GLint ok = 0;
+        glGetProgramiv(program_, GL_LINK_STATUS, &ok);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        if (!ok) {
+            char log[1024] = {};
+            glGetProgramInfoLog(program_, sizeof log, nullptr, log);
+            ENG_ERROR("render", "programa nao linkou: %s", log);
+            return false;
+        }
+        u_view_proj_ = glGetUniformLocation(program_, "uViewProj");
+        u_tex_ = glGetUniformLocation(program_, "uTex");
+
+        // Atlas padrão: 4x4 tiles de 32x32 gerados em memória.
+        atlas_ = make_demo_atlas();
+        glCreateTextures(GL_TEXTURE_2D, 1, &atlas_tex_);
+        glTextureStorage2D(atlas_tex_, 1, GL_RGBA8, atlas_.width, atlas_.height);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTextureSubImage2D(atlas_tex_, 0, 0, 0, atlas_.width, atlas_.height, GL_RGBA,
+                            GL_UNSIGNED_BYTE, atlas_.rgba.data());
+        glTextureParameteri(atlas_tex_, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTextureParameteri(atlas_tex_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTextureParameteri(atlas_tex_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTextureParameteri(atlas_tex_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        // Vértices: capacidade fixa, storage imutável, reescrita com subData.
+        const GLsizeiptr vbo_bytes = static_cast<GLsizeiptr>(max_quads_ * kQuadVertices *
+                                                             sizeof(SpriteVertex));
+        glCreateBuffers(1, &vbo_);
+        glNamedBufferStorage(vbo_, vbo_bytes, nullptr, GL_DYNAMIC_STORAGE_BIT);
+
+        // Índices: o padrão do quad nunca muda, sobe uma vez.
+        std::vector<std::uint32_t> idx(max_quads_ * kQuadIndices);
+        SpriteBatch::fill_quad_indices(idx.data(), max_quads_);
+        glCreateBuffers(1, &ebo_);
+        glNamedBufferStorage(ebo_, static_cast<GLsizeiptr>(idx.size() * sizeof(std::uint32_t)),
+                             idx.data(), 0);
+
+        glCreateVertexArrays(1, &vao_);
+        glVertexArrayVertexBuffer(vao_, 0, vbo_, 0, sizeof(SpriteVertex));
+        glVertexArrayElementBuffer(vao_, ebo_);
+        glEnableVertexArrayAttrib(vao_, 0);
+        glVertexArrayAttribFormat(vao_, 0, 2, GL_FLOAT, GL_FALSE, offsetof(SpriteVertex, x));
+        glVertexArrayAttribBinding(vao_, 0, 0);
+        glEnableVertexArrayAttrib(vao_, 1);
+        glVertexArrayAttribFormat(vao_, 1, 2, GL_FLOAT, GL_FALSE, offsetof(SpriteVertex, u));
+        glVertexArrayAttribBinding(vao_, 1, 0);
+        glEnableVertexArrayAttrib(vao_, 2);
+        glVertexArrayAttribFormat(vao_, 2, 4, GL_FLOAT, GL_FALSE, offsetof(SpriteVertex, r));
+        glVertexArrayAttribBinding(vao_, 2, 0);
+
+        glGenQueries(1, &primitives_query_);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDisable(GL_DEPTH_TEST);
+        return true;
+    }
+
+    void shutdown() override {
+        if (primitives_query_) glDeleteQueries(1, &primitives_query_);
+        if (vao_) glDeleteVertexArrays(1, &vao_);
+        if (ebo_) glDeleteBuffers(1, &ebo_);
+        if (vbo_) glDeleteBuffers(1, &vbo_);
+        if (atlas_tex_) glDeleteTextures(1, &atlas_tex_);
+        if (program_) glDeleteProgram(program_);
+        primitives_query_ = vao_ = ebo_ = vbo_ = atlas_tex_ = program_ = 0;
+    }
+
+    void begin_frame() override {
+        batch_.begin();
+        stats_ = DrawStats{};
+        if (query_pending_) {
+            GLuint v = 0;
+            glGetQueryObjectuiv(primitives_query_, GL_QUERY_RESULT, &v);
+            driver_primitives_ = v;
+            query_pending_ = false;
+        }
+        // Uma query por frame (e não por faixa): sem isso o modo --naive, que desenha
+        // sprite a sprite, reporta só as primitivas do último desenho.
+        glBeginQuery(GL_PRIMITIVES_SUBMITTED, primitives_query_);
+        query_open_ = true;
+    }
+
+    void set_camera(const Camera2D& cam) override { camera_ = cam; }
+
+    void clear(Color c) override {
+        glClearColor(c.r, c.g, c.b, c.a);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+
+    void draw_sprite(const Sprite& s) override {
+        if (batch_enabled_) {
+            batch_.submit(s);
+            return;
+        }
+        // Modo ingênuo (para o A/B): 1 sprite = 1 chamada de desenho, sem batch.
+        batch_.begin();
+        batch_.submit(s);
+        batch_.end();
+        emit_draws();
+        DrawStats st = batch_.stats();
+        stats_.sprites += st.sprites;
+        stats_.vertices += st.vertices;
+        stats_.indices += st.indices;
+    }
+
+    void end_frame() override {
+        if (batch_enabled_) {
+            batch_.end();
+            emit_draws();
+            stats_ = batch_.stats();
+        } else {
+            stats_.draw_calls = draw_calls_frame_;
+            stats_.texture_switches = 0;
+        }
+        draw_calls_frame_ = 0;
+        if (query_open_) {
+            glEndQuery(GL_PRIMITIVES_SUBMITTED);
+            query_open_ = false;
+            query_pending_ = true;
+        }
+    }
+
+    const DrawStats& stats() const override { return stats_; }
+    const char* name() const override { return "gl46"; }
+
+    bool read_pixel(int x, int y, std::uint8_t rgba[4]) override {
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        return true;
+    }
+
+    bool read_region(int x, int y, int w, int h, std::uint8_t* rgba) override {
+        if (!rgba || w <= 0 || h <= 0) return false;
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        return true;
+    }
+
+    std::uint32_t driver_primitives() const override { return driver_primitives_; }
+
+    void set_batch_enabled(bool on) override {
+        batch_enabled_ = on;
+        ENG_INFO("render", "batch %s", on ? "ligado" : "desligado (1 chamada por sprite)");
+    }
+
+private:
+    void emit_draws() {
+        const auto& verts = batch_.vertices();
+        const auto& ranges = batch_.ranges();
+        if (ranges.empty()) return;
+        if (verts.size() > max_quads_ * kQuadVertices) {
+            ENG_ERROR("render", "faixa maior que a capacidade do VBO (%zu vértices)",
+                      verts.size());
+            return;
+        }
+        glNamedBufferSubData(vbo_, 0,
+                             static_cast<GLsizeiptr>(verts.size() * sizeof(SpriteVertex)),
+                             verts.data());
+        glUseProgram(program_);
+        glUniformMatrix4fv(u_view_proj_, 1, GL_FALSE, &camera_.view_proj()[0][0]);
+        glBindTextureUnit(0, atlas_tex_);
+        glUniform1i(u_tex_, 0);
+        glBindVertexArray(vao_);
+        for (const auto& r : ranges) {
+            glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(r.index_count), GL_UNSIGNED_INT,
+                           reinterpret_cast<const void*>(r.index_offset * sizeof(std::uint32_t)));
+            ++draw_calls_frame_;
+        }
+    }
+
+    static constexpr std::size_t max_quads_ = 16384;
+
+    SpriteBatch batch_{max_quads_};
+    Camera2D camera_;
+    DrawStats stats_{};
+    AtlasImage atlas_{};
+    GLuint program_ = 0;
+    GLuint vao_ = 0;
+    GLuint vbo_ = 0;
+    GLuint ebo_ = 0;
+    GLuint atlas_tex_ = 0;
+    GLuint primitives_query_ = 0;
+    GLint u_view_proj_ = -1;
+    GLint u_tex_ = -1;
+    int width_ = 0;
+    int height_ = 0;
+    int draw_calls_frame_ = 0;
+    bool batch_enabled_ = true;
+    bool query_pending_ = false;
+    bool query_open_ = false;
+    std::uint32_t driver_primitives_ = 0;
+};
+
+}  // namespace
+
+IRenderer* create_gl_renderer() { return new GlRenderer(); }
+
+}  // namespace eng
+
+#else
+
+namespace eng {
+IRenderer* create_gl_renderer() { return nullptr; }  // build sem headers/contexto de GL
+}  // namespace eng
+
+#endif

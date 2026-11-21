@@ -1,0 +1,60 @@
+#pragma once
+// A costura do ADR-001: o jogo fala com IRenderer, nunca com OpenGL.
+//
+// Contrato mínimo do M2 (metade 1):
+//   init -> (por frame: begin_frame, set_camera, clear, draw_sprite x N, end_frame) -> shutdown
+// Quem chama não sabe se por trás tem GL 4.6 ou um contador (backend nulo do headless).
+//
+// Textura 0 é o atlas padrão do backend; o jogo não cria textura ainda (entra na
+// metade 2, junto com o carregamento de imagem).
+#include <cstdint>
+
+#include "render/camera2d.h"
+#include "render/render_types.h"
+
+namespace eng {
+
+class IRenderer {
+public:
+    virtual ~IRenderer() = default;
+
+    virtual bool init(int width, int height) = 0;
+    virtual void shutdown() = 0;
+
+    virtual void begin_frame() = 0;
+    virtual void set_camera(const Camera2D& cam) = 0;
+    virtual void clear(Color c) = 0;
+    virtual void draw_sprite(const Sprite& s) = 0;
+    // Monta o batch, envia e desenha. Depois daqui stats() vale para este frame.
+    virtual void end_frame() = 0;
+
+    virtual const DrawStats& stats() const = 0;
+    virtual const char* name() const = 0;
+
+    // Liga/desliga o batch. Desligado = 1 chamada de desenho por sprite: é o A/B que
+    // mede o ganho do batch com a mesma geometria e a mesma cena.
+    virtual void set_batch_enabled(bool on) { (void)on; }
+
+    // Leitura de pixel do framebuffer (prova de que o sprite chegou na tela).
+    // Backend sem framebuffer devolve false.
+    virtual bool read_pixel(int x, int y, std::uint8_t rgba[4]) {
+        (void)x; (void)y; (void)rgba;
+        return false;
+    }
+
+    // Região do framebuffer em rgba8 (y na origem de baixo, como o GL). Usado uma vez
+    // por medição para provar quantos pixels o desenho realmente cobriu.
+    virtual bool read_region(int x, int y, int w, int h, std::uint8_t* rgba) {
+        (void)x; (void)y; (void)w; (void)h; (void)rgba;
+        return false;
+    }
+
+    // Primitivas que o **driver** diz que recebeu no último frame (ARB_pipeline_statistics_query).
+    // 0 = backend não sabe responder. Serve de segunda opinião contra o meu contador.
+    virtual std::uint32_t driver_primitives() const { return 0; }
+};
+
+IRenderer* create_null_renderer();
+IRenderer* create_gl_renderer();  // nullptr se o binário foi compilado sem GL
+
+}  // namespace eng

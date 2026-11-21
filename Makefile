@@ -17,13 +17,16 @@ endif
 SDL3_CFLAGS := $(shell pkg-config --cflags sdl3 2>/dev/null)
 ifeq ($(SDL3_LOCAL),1)
 CPPFLAGS += -DENGINE_HAVE_SDL3
+ifneq ($(wildcard $(DEPS)/usr/include/GL/glcorearb.h),)
+CPPFLAGS += -DENGINE_HAVE_GL   # backend GL 4.6 no binário com janela (tests compilam o stub)
+endif
 LDFLAGS  += -lSDL3 -l:libGL.so.1  # libGL.so do pacote extraido aponta para o runtime do sistema
 else ifneq ($(strip $(SDL3_CFLAGS)),)
 CPPFLAGS += -DENGINE_HAVE_SDL3 $(SDL3_CFLAGS)
 LDFLAGS  += $(shell pkg-config --libs sdl3 2>/dev/null) -l:libGL.so.1
 endif
 
-CORE_SRC := $(wildcard src/core/*.cpp) $(wildcard src/platform/*.cpp)
+CORE_SRC := $(wildcard src/core/*.cpp) $(wildcard src/platform/*.cpp) $(wildcard src/render/*.cpp)
 ENGINE_SRC := $(CORE_SRC) src/main.cpp
 TEST_SRC := $(filter-out src/main.cpp,$(ENGINE_SRC)) tests/run_tests.cpp
 ENGINE_OBJ := $(ENGINE_SRC:%.cpp=build/%.o)

@@ -3,12 +3,18 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include "core/arena.h"
 #include "core/input.h"
 #include "core/loop.h"
 #include "core/math.h"
 #include "core/profiler.h"
+#include "render/IRenderer.h"
+#include "render/atlas.h"
+#include "render/camera2d.h"
+#include "render/demo_scene.h"
+#include "render/sprite_batch.h"
 
 namespace {
 int g_pass = 0;
@@ -154,6 +160,210 @@ void test_input() {
         CHECK(lido.key_for(eng::Action::MoveLeft) == 30);
     }
 }
+// ---- M2: render 2D -------------------------------------------------------------
+
+void test_camera2d() {
+    using namespace eng;
+    Camera2D cam(1280.0f, 720.0f);
+    CHECK_NEAR(cam.world_width(), 1280.0f, 1e-4f);
+    CHECK_NEAR(cam.world_height(), 720.0f, 1e-4f);
+
+    // Mundo (0,0) com câmera em (0,0) cai no centro do clip space.
+    const Mat4 vp = cam.view_proj();
+    const Vec4 c = vp * Vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    CHECK_NEAR(c.x / c.w, 0.0f, 1e-5f);
+    CHECK_NEAR(c.y / c.w, 0.0f, 1e-5f);
+
+    // Borda direita e borda de cima do mundo em NDC = 1 (y para cima, não invertido).
+    const Vec4 dir = vp * Vec4(640.0f, 0.0f, 0.0f, 1.0f);
+    CHECK_NEAR(dir.x / dir.w, 1.0f, 1e-4f);
+    const Vec4 cima = vp * Vec4(0.0f, 360.0f, 0.0f, 1.0f);
+    CHECK_NEAR(cima.y / cima.w, 1.0f, 1e-4f);
+
+    // Zoom 2 mostra metade da largura.
+    cam.set_zoom(2.0f);
+    CHECK_NEAR(cam.world_width(), 640.0f, 1e-4f);
+
+    // Tela <-> mundo: o centro da tela é a posição da câmera, e a conversão fecha.
+    cam.set_zoom(1.0f);
+    cam.set_position(Vec2(100.0f, -50.0f));
+    const Vec2 centro = cam.screen_to_world(Vec2(640.0f, 360.0f));
+    CHECK_NEAR(centro.x, 100.0f, 1e-4f);
+    CHECK_NEAR(centro.y, -50.0f, 1e-4f);
+    const Vec2 ida = cam.screen_to_world(Vec2(123.0f, 456.0f));
+    const Vec2 volta = cam.world_to_screen(ida);
+    CHECK_NEAR(volta.x, 123.0f, 1e-3f);
+    CHECK_NEAR(volta.y, 456.0f, 1e-3f);
+    // y da tela cresce para baixo: um ponto acima da câmera tem y de mundo maior.
+    CHECK(cam.screen_to_world(Vec2(640.0f, 0.0f)).y > cam.position().y);
+}
+
+void test_atlas() {
+    using namespace eng;
+    const AtlasImage a = make_demo_atlas(4, 4, 32);
+    CHECK(a.width == 128);
+    CHECK(a.height == 128);
+    CHECK(a.tile_count() == 16);
+    CHECK(a.rgba.size() == static_cast<std::size_t>(128) * 128 * 4);
+
+    const UvRect t0 = uv_for_tile(a, 0);
+    CHECK_NEAR(t0.u0, 0.5f / 128.0f, 1e-6f);
+    CHECK_NEAR(t0.v0, 0.5f / 128.0f, 1e-6f);
+    const UvRect t15 = uv_for_tile(a, 15);
+    CHECK_NEAR(t15.u1, 127.5f / 128.0f, 1e-6f);
+
+    // Tile 5 = linha 1, coluna 1.
+    const UvRect t5 = uv_for_tile(a, 5);
+    CHECK_NEAR(t5.u0, 32.5f / 128.0f, 1e-6f);
+    CHECK_NEAR(t5.v0, 32.5f / 128.0f, 1e-6f);
+    CHECK(t5.u0 < t5.u1 && t5.v0 < t5.v1);
+
+    // Todo tile fica dentro de [0,1] e não pisa no vizinho.
+    bool dentro = true;
+    for (int i = 0; i < a.tile_count(); ++i) {
+        const UvRect u = uv_for_tile(a, i);
+        if (!(u.u0 >= 0.0f && u.v0 >= 0.0f && u.u1 <= 1.0f && u.v1 <= 1.0f)) dentro = false;
+        if (!(u.u0 < u.u1 && u.v0 < u.v1)) dentro = false;
+    }
+    CHECK(dentro);
+}
+
+void test_sprite_batch() {
+    using namespace eng;
+    // 10 mil sprites, mesma textura e mesmo layer: 1 chamada de desenho.
+    SpriteBatch b;
+    b.begin();
+    for (int i = 0; i < 10000; ++i) {
+        Sprite s;
+        s.rect = Rect{static_cast<float>(i % 100), static_cast<float>(i / 100), 1.0f, 1.0f};
+        s.uv = uv_for_tile(make_demo_atlas(), i % 16);
+        b.submit(s);
+    }
+    b.end();
+    CHECK(b.stats().draw_calls == 1);
+    CHECK(b.stats().sprites == 10000);
+    CHECK(b.stats().vertices == 10000 * kQuadVertices);
+    CHECK(b.stats().indices == 10000 * kQuadIndices);
+    CHECK(b.ranges().size() == 1);
+    CHECK(b.ranges()[0].index_count == 10000 * kQuadIndices);
+
+    // Faixa cheia quebra em outra chamada: capacidade 100, 250 sprites = 3 faixas.
+    SpriteBatch pequeno(100);
+    pequeno.begin();
+    for (int i = 0; i < 250; ++i) pequeno.submit(Sprite{});
+    pequeno.end();
+    CHECK(pequeno.stats().draw_calls == 3);
+    CHECK(pequeno.ranges().size() == 3);
+    CHECK(pequeno.ranges()[2].index_count == 50 * kQuadIndices);
+
+    // Troca de textura quebra o batch e é contada.
+    SpriteBatch texturas;
+    texturas.begin();
+    Sprite a;
+    a.texture = 0;
+    Sprite c;
+    c.texture = 0;
+    Sprite d;
+    d.texture = 1;
+    texturas.submit(a);
+    texturas.submit(d);
+    texturas.submit(c);
+    texturas.end();
+    CHECK(texturas.stats().draw_calls == 2);
+    CHECK(texturas.stats().texture_switches == 1);
+
+    // Layer manda na ordem: quem tem layer menor desenha primeiro, mesmo submetido depois.
+    SpriteBatch ordem;
+    ordem.begin();
+    Sprite frente;
+    frente.layer = 5;
+    frente.rect = Rect{100.0f, 0.0f, 1.0f, 1.0f};
+    Sprite fundo;
+    fundo.layer = 1;
+    fundo.rect = Rect{-100.0f, 0.0f, 1.0f, 1.0f};
+    ordem.submit(frente);
+    ordem.submit(fundo);
+    ordem.end();
+    CHECK(ordem.ranges().size() == 2);
+    CHECK(ordem.ranges()[0].layer == 1);
+    CHECK(ordem.vertices()[0].x < 0.0f);  // o do fundo veio primeiro
+
+    // Vertex do quad: y para cima, e o v0 da textura fica no vértice de cima.
+    SpriteBatch quad;
+    quad.begin();
+    Sprite q;
+    q.rect = Rect{0.0f, 0.0f, 2.0f, 2.0f};
+    q.uv = UvRect{0.25f, 0.25f, 0.5f, 0.5f};
+    quad.submit(q);
+    quad.end();
+    CHECK(quad.vertices().size() == 4);
+    CHECK_NEAR(quad.vertices()[0].x, -1.0f, 1e-6f);
+    CHECK_NEAR(quad.vertices()[0].y, -1.0f, 1e-6f);
+    CHECK_NEAR(quad.vertices()[0].u, 0.25f, 1e-6f);
+    CHECK_NEAR(quad.vertices()[0].v, 0.5f, 1e-6f);
+    CHECK_NEAR(quad.vertices()[2].x, 1.0f, 1e-6f);
+    CHECK_NEAR(quad.vertices()[2].y, 1.0f, 1e-6f);
+    CHECK_NEAR(quad.vertices()[2].u, 0.5f, 1e-6f);
+    CHECK_NEAR(quad.vertices()[2].v, 0.25f, 1e-6f);
+
+    // Padrão de índices do quad, usado no index buffer que sobe uma vez só.
+    std::uint32_t idx[12] = {};
+    SpriteBatch::fill_quad_indices(idx, 2);
+    CHECK(idx[0] == 0 && idx[1] == 1 && idx[2] == 2);
+    CHECK(idx[3] == 2 && idx[4] == 3 && idx[5] == 0);
+    CHECK(idx[6] == 4 && idx[7] == 5 && idx[8] == 6);
+}
+
+void test_null_renderer() {
+    using namespace eng;
+    IRenderer* r = create_null_renderer();
+    CHECK(r != nullptr);
+    if (!r) return;
+    CHECK(r->init(1280, 720));
+    r->begin_frame();
+    r->clear(Color{});
+    Camera2D cam(1280.0f, 720.0f);
+    r->set_camera(cam);
+    for (int i = 0; i < 10000; ++i) r->draw_sprite(Sprite{});
+    r->end_frame();
+    CHECK(r->stats().draw_calls == 1);
+    CHECK(r->stats().sprites == 10000);
+    CHECK(r->stats().vertices == 10000 * kQuadVertices);
+
+    // Batch desligado: 1 sprite = 1 chamada (é o outro lado do A/B).
+    r->set_batch_enabled(false);
+    r->begin_frame();
+    for (int i = 0; i < 250; ++i) r->draw_sprite(Sprite{});
+    r->end_frame();
+    CHECK(r->stats().draw_calls == 250);
+    r->shutdown();
+    delete r;
+}
+
+void test_demo_scene() {
+    using namespace eng;
+    const std::vector<Sprite> zero = make_demo_scene(0, 1280.0f, 720.0f);
+    CHECK(zero.empty());
+    const std::vector<Sprite> cena = make_demo_scene(10000, 1280.0f, 720.0f);
+    CHECK(cena.size() == 10000);
+    bool uv_ok = true;
+    bool uv_distintas = true;
+    float min_u = 1e9f, max_u = -1e9f;
+    for (const Sprite& s : cena) {
+        if (!(s.uv.u0 < s.uv.u1 && s.uv.v0 < s.uv.v1)) uv_ok = false;
+        if (s.uv.u0 < min_u) min_u = s.uv.u0;
+        if (s.uv.u0 > max_u) max_u = s.uv.u0;
+    }
+    if (max_u - min_u < 0.2f) uv_distintas = false;
+    CHECK(uv_ok);
+    CHECK(uv_distintas);
+    // Determinística: gerar de novo dá a mesma posição.
+    const std::vector<Sprite> de_novo = make_demo_scene(10000, 1280.0f, 720.0f);
+    CHECK(de_novo.size() == cena.size());
+    CHECK_NEAR(de_novo[777].rect.x, cena[777].rect.x, 1e-6f);
+    CHECK_NEAR(de_novo[777].rect.y, cena[777].rect.y, 1e-6f);
+}
+
 }  // namespace
 
 int main() {
@@ -163,6 +373,11 @@ int main() {
     test_profiler();
     test_math();
     test_input();
+    test_camera2d();
+    test_atlas();
+    test_sprite_batch();
+    test_null_renderer();
+    test_demo_scene();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

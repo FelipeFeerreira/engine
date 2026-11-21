@@ -67,16 +67,15 @@ public:
         }
     }
 
-    void present() override {
-        glClearColor(0.08f, 0.09f, 0.12f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        // Prova de pixel sem depender de screenshot do compositor (Wayland nao entrega).
-        if (++frames_ == 10) {
-            unsigned char px[4] = {0, 0, 0, 0};
-            glReadPixels(10, 10, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
-            ENG_INFO("platform", "pixel do framebuffer em (10,10): %u,%u,%u,%u", px[0], px[1],
-                     px[2], px[3]);
+    void set_vsync(bool on) override {
+        if (gl_) {
+            SDL_GL_SetSwapInterval(on ? 1 : 0);
+            ENG_INFO("platform", "vsync %s", on ? "ligado" : "desligado");
         }
+    }
+
+    void present() override {
+        // O clear agora é do renderer (ele é quem desenha o frame); aqui só troca o buffer.
         SDL_GL_SwapWindow(window_);
     }
 
@@ -94,7 +93,7 @@ private:
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_ = nullptr;
     bool prev_debug_ = false;
-    int frames_ = 0;
+    int frames_ = 0;  // reservado: contador de frame da janela (a sonda de pixel vive no main)
 };
 }  // namespace
 
