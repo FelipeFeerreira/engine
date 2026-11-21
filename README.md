@@ -1,27 +1,21 @@
 # engine (nome provisório)
 
-Engine de jogo própria em C++20. Escopo em `30-Projetos/jogos/plano-engine-propria.md` (vault FelipeBrain); checklist por marco em [`docs/M1.md`](docs/M1.md), [`docs/M2.md`](docs/M2.md) e [`docs/M3.md`](docs/M3.md).
+Engine de jogo própria em C++20, feita para portfólio: renderer 2D, editor com gizmo e
+undo, e um jogo (Pong) jogável feito só com a engine. Escopo no vault FelipeBrain
+(`30-Projetos/jogos/plano-engine-propria.md`); checklist por marco em
+[`docs/M1.md`](docs/M1.md), [`docs/M2.md`](docs/M2.md) e [`docs/M3.md`](docs/M3.md).
 
 ## Estado em 21/11/2026
 
-Roda **com janela** neste PC: SDL3 + OpenGL 4.6 Core (Mesa 26.0.8, Intel UHD 630), loop de passo fixo com teto, log, assert/crash handler com backtrace, arena, input por ação, profiler em CSV e glm vendorizado.
+| Camada | O que existe |
+|---|---|
+| Plataforma | janela SDL3 + **OpenGL 4.6 Core** (Mesa 26.0.8, Intel UHD 630), loop de passo fixo com teto, log, assert/crash com backtrace, arena allocator, input por ação |
+| Render | `IRenderer` (GL 4.6 e nulo), sprite batch com ordenação por layer/textura, atlas PNG via `stb_image`, rotação de sprite, câmera 2D, alvo offscreen (FBO) com blit letterbox |
+| Jogo | Pong (P1): AABB, placar em 7 segmentos, IA com atraso de reação, modos janela e `--headless` |
+| Editor | dock, hierarquia, inspetor, cena em JSON, gizmo de mover/girar/escalar com snap, undo/redo, multi-seleção, hot reload de cena e de atlas, play-in-editor |
+| Instrumentação | `logs/frame.csv` (tick, render, frame, memória, draw calls, sprites), profiler de primitivas do driver |
 
-## Compilar e testar (Linux, sem cmake)
-
-```sh
-make                     # build/engine e build/engine_tests
-make test                # 114 checagens (núcleo + render + jogo)
-make run                 # 600 frames headless -> logs/frame.csv e logs/engine.log
-./build/engine window 300   # janela real (ESC fecha), com CSV de frame
-./build/engine window sprites 10000 60   # demonstração do batch (--naive compara)
-./build/engine game                  # o P1: Pong jogável (ESC fecha)
-./build/engine game --headless 6000 --to-end   # partida inteira, resultado determinístico
-./build/engine crash     # prova o handler de crash: logs/crash.log com backtrace
-```
-
-Dependências de SDL3/GL foram extraídas de `.deb` em `~/opt/engine-deps` (sem root, aprovado em 21/11). Desfazer: `rm -rf ~/opt/engine-deps`. O `Makefile` detecta esse prefixo sozinho.
-
-## Build oficial (cmake 3.31.8, desde 21/11)
+## Compilar (cmake 3.31.8 em `~/opt/engine-deps`)
 
 ```sh
 export PATH=$HOME/opt/engine-deps/cmake/bin:$PATH
@@ -29,61 +23,106 @@ export CMAKE_PREFIX_PATH=$HOME/opt/engine-deps/usr
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
       -DCMAKE_BUILD_RPATH=$HOME/opt/engine-deps/usr/lib/x86_64-linux-gnu
 cmake --build build -j4
-./build/engine_tests          # 38/38
-./build/engine 600            # headless: 600 frames, 600 ticks, 0 descartados
 ```
 
-Medido em 21/11: configure e build ok, **38/38** testes, headless 600/600/0 e janela
-1280×720 em **GL 4.6 Core** com o pixel `20,23,31,255`. Esta máquina tem o runtime do
-Mesa (`libGL.so.1`) e não o symlink de dev, então o `CMakeLists.txt` linka
-`-l:libGL.so.1` nesse caso; com `libgl-dev` de verdade, `find_package(OpenGL)` assume.
+As dependências (SDL3 3.4.2, headers de GL) foram **extraídas de `.deb` sem root** em
+`~/opt/engine-deps` (aprovado pelo Felipe em 21/11). Desfazer: `rm -rf ~/opt/engine-deps`.
+Esta máquina tem o runtime do Mesa (`libGL.so.1`) e não o symlink de dev, então o
+`CMakeLists.txt` linka `-l:libGL.so.1`; com `libgl-dev` de verdade, `find_package(OpenGL)`
+assume.
 
-Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificável no Windows** — CI não tem tela.
+O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas escreve em
+`build/` — o mesmo diretório do cmake, então não misture os dois sem `make clean`.
 
-Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificável no Windows** — CI não tem tela.
+## Rodar
 
-## Números medidos (RelWithDebInfo, UHD 630 + Mesa 26.0.8, 21/11/2026)
+```sh
+./build/engine_tests                     # suíte de lógica: 342 checagens
+./build/engine_gl_tests                  # suíte de GL (FBO + glReadPixels): 32 checagens
+./build/engine 600                       # smoke headless: 600 frames, 600 ticks, 0 descartados
+./build/engine window 300                # janela real (ESC fecha)
+./build/engine window sprites 10000 60   # demo do batch (acrescente --naive para comparar)
+./build/engine game                      # o Pong jogável (ESC fecha)
+./build/engine game --headless 6000 --to-end      # partida inteira, resultado determinístico
+./build/engine editor                    # o editor (ESC sai)
+./build/engine editor --frames 120 --play --probe # verificação automática do play-in-editor
+./build/engine crash                     # prova o handler de crash
+```
+
+| Arquivo | O que tem |
+|---|---|
+| `logs/frame.csv` | uma linha por frame: `frame,tick_ms,render_ms,frame_ms,mem_kb,draw_calls,entities` (é a fonte dos números abaixo) |
+| `logs/engine.log` | log com categoria e timestamp |
+| `logs/crash.log` | backtrace quando algo aborta |
+
+## Editor
+
+```sh
+./build/engine editor                              # cena assets/scenes/demo.json
+./build/engine editor --scene /caminho/cena.json
+./build/engine editor --size 1600x900               # tamanho da janela
+./build/engine editor --frames 300 --play --probe   # play + sonda de pixel (falha se não houver sprite)
+```
+
+| Ação | Como |
+|---|---|
+| Girar / escalar / mover | gizmo nas teclas `1` (mover), `2` (girar, snap 15°), `3` (escalar); arrastar no painel "Jogo" |
+| Grid snap | 10 unidades de mundo no mover, 1 unidade no escalar |
+| Multi-seleção | `Shift`+clique no viewport ou na hierarquia |
+| Apagar | `Delete` (apaga todas as selecionadas) |
+| Desfazer / refazer | `Ctrl+Z` / `Ctrl+Y` (um arrasto = um passo; pilha de 64) |
+| Play-in-editor | `F5`; `Esc` sai. No play há **autoplay** (bot) ou teclado (setas / W-S) quando desmarcado |
+| Salvar | `Ctrl+S` → JSON da cena em `assets/scenes/demo.json` |
+| Hot reload | editar a cena JSON ou trocar `assets/atlas.png` em disco atualiza a tela sem reiniciar |
+
+O play roda num FBO de **1280x720** e o painel recebe um blit letterbox, então redimensionar
+a janela não distorce. No editor, o painel do jogo mostra a cena (edição) ou o Pong (play).
+
+## Números medidos
+
+RelWithDebInfo, g++ 15.2, Intel UHD 630 + Mesa 26.0.8, 21/11/2026. Todos saíram de execução
+nesta máquina; o que veio de teste está marcado no `docs/`.
 
 | Medida | Valor |
 |---|---|
-| Frame vazio headless (min/avg/max) | **0,21 µs / 0,21 µs / 0,32 µs** (600 frames) |
-| Frame com janela e vsync (min/avg/max) | **5,1 ms / 17,7 ms / 78,1 ms** (60 frames, 1280×720, GL 4.6 Core) |
-| Pixel lido do framebuffer | `20,23,31,255` em (10,10) = cor de clear `0.08,0.09,0.12` |
-| 6.000 frames | 6.000 ticks, **0 passos descartados**, max 5,46 µs |
-| Teto do loop (3 s de trava, teto 5) | 5 passos executados, 175 descartados, sem espiral (teste `test_loop_cap`) |
-| Arena | 100 mil alocações de 32 B em 8 MB, OOM devolve `nullptr` |
-| Testes | **114/114** (M1 núcleo + render + jogo) |
+| Suíte de lógica | **342/342** |
+| Suíte de GL (precisa de display) | **32/32** |
+| Partida completa headless (`--to-end`) | **5x0 em 5.049 ticks** (1 chamada de desenho/frame) |
+| Batch: 10.000 sprites | **1 chamada / 4,47 ms** por frame sem vsync; **10.000 chamadas / 70,87 ms** com `--naive` (mesmos 776.216 px) |
+| Pong no editor (play, 1280x720) | **9.335 px de sprite** (3,24% da caixa), **1 chamada**, mundo **1,121 ms**, blit 0,007 ms, frame 16,171 ms (vsync) |
+| Editor em edição (1280x720) | 3 chamadas sem seleção, 4 com destaque; 21.517 px de sprite |
+| Caixa do jogo (letterbox) | 1280x720 → **716x403** (1,7767); 1600x900 → **896x504** (1,7778); alvo 16:9 = 1,7778 |
+| Rotação de sprite (FBO 200x100) | 90° → **1.600 px**; 45° → **1.638 px**, caixa 70x70 (era 80x20) |
+| Cena padrão | 6 entidades, JSON de **2.230 bytes**, recarregada byte-idêntica (teste) |
+| Frame vazio headless (M1) | 0,21 µs de média (600 frames) |
+| Loop com 3 s de trava, teto 5 (M1) | 5 passos executados, 175 descartados, sem espiral |
+| Arena (M1) | 100 mil alocações de 32 B em 8 MB, OOM devolve `nullptr` |
 
-| **10.000 sprites em 1 chamada** | **4,47 ms**/frame sem vsync (batch) x **70,87 ms** em 10.000 chamadas (`--naive`) — mesmos 776.216 px |
-
-| **Jogo (Pong) na janela** | **1 chamada**, **16,72 ms**/frame, 237 sprites |
-| Partida completa headless | 5 pontos em **5.049 ticks**, 1 chamada/frame |
-
-## Editor (M3a)
-
-```sh
-./build/engine editor                                # dock, hierarquia, inspetor, play (F5), salvar (Ctrl+S)
-./build/engine editor --frames 300 --play --probe    # verificacao automatica do play-in-editor
-```
-
-Medido em 21/11: **220/220** testes de lógica + **16/16** de GL; viewport do jogo em FBO
-1280x720 com letterbox (1280x720 -> caixa 716x403, 1600x900 -> 896x504, proporção 16:9);
-rotação de sprite provada por `glReadPixels` (1600 px com 90°); undo/redo com limite; cena de 6 entidades salva em `2230` bytes e recarregada
-igual (JSON byte-identico no teste); play-in-editor com **300 ticks e 1 chamada** de desenho
-por frame; painel do jogo 100% coberto (516.800 px de 760x680). ImGui 1.93.1 (docking)
-vendorizado em `third_party/imgui`.
+A sonda de pixel do editor mede **duas coisas**: a caixa do blit e os pixels de sprite
+(que diferem do clear do jogo). Cena vazia dá caixa > 0 e **zero** sprite — e aí o
+`--probe` sai com código 1, de propósito: contar caixa não prova desenho.
 
 ## Estrutura
 
 | Pasta | O que tem |
 |---|---|
-| `src/core` | log, fatal/assert, arena, loop de passo fixo, profiler |
-| `src/platform` | interface + backend `headless` + backend SDL3 |
-| `src/render` | `IRenderer`, sprite batch, atlas, câmera 2D, cena demo, backend GL 4.6 e nulo |
-| `tests` | 114 checagens (núcleo + render + jogo), sem framework externo |
-| `src/game` | o Pong do P1: colisão AABB, placar em quads, IA com atraso, modos `game` / `--headless` |
-| `third_party/glm` | glm 1.0.1 vendorizado (header-only) — não instala nada no sistema |
+| `src/core` | log, fatal/assert, arena, loop de passo fixo, profiler, input por ação |
+| `src/platform` | interface `IPlatform` + backend headless + backend SDL3 |
+| `src/render` | `IRenderer`, sprite batch, atlas, `stb_image`, câmera 2D, backend GL 4.6 e nulo |
+| `src/game` | Pong: lógica pura, render, 7 segmentos, modo jogo |
+| `src/scene` | cena do editor (entidade + componentes) e JSON com `version` |
+| `src/editor` | estado do editor, undo, sonda de pixel e app SDL3/ImGui |
+| `assets` | `atlas.png` (gerado por `tools/gen_atlas.py`) e `scenes/demo.json` |
+| `tests` | `run_tests.cpp` (lógica, sem framework) e `gl_tests.cpp` (FBO + `glReadPixels`) |
+| `third_party` | glm, stb_image, ImGui 1.93.1 (docking), nlohmann/json 3.11.3 — vendorizados, sem instalar nada |
 
-## Pendências do M1
+## Limites conhecidos
 
-Falta só o **CI no GitHub** (item 9, arquivo pronto) — o cmake fechou em 21/11.
+- **Sem repositório remoto**: nada foi para o GitHub (decisão do Felipe), então o CI do
+  GitHub Actions (`.github/workflows/ci.yml`) está escrito e não roda.
+- **Windows não testado**: o build de lá (VS 2022 + vcpkg) está documentado, não executado.
+- Gizmo de escala é **uniforme** (não por eixo) e o snap do girar é fixo em 15°.
+- Id de entidade é reciclado **sem geração no handle**: id não serve como referência entre
+  sessões (a seleção é limpa no apagar e o undo trabalha com o JSON da cena).
+- O play-in-editor **não escreve** na cena; o stop restaura o estado de antes do play.
+- Alto DPI: o retângulo do ImGui é convertido para pixels, mas só foi exercitado com escala 1.
