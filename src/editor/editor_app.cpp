@@ -27,6 +27,7 @@
 #include "editor/probe.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
+#include "render/capture.h"
 #include "render/gltf.h"
 #include "render/image.h"
 #include "render/mesh.h"
@@ -577,6 +578,12 @@ int run_editor(const EditorOptions& opts) {
 
         // 3) ImGui por cima
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+        // Captura da janela (com os painéis) no último frame do modo automático.
+        if (!opts.screenshot.empty() && opts.frames > 0 && frames == opts.frames - 1) {
+            capturar_png(*renderer, w, h, opts.screenshot);
+            ENG_INFO("editor", "captura gravada em %s (%dx%d)", opts.screenshot.c_str(), w, h);
+        }
         SDL_GL_SwapWindow(janela);
 
         tempo_3d += dt > 0.0 && dt < 0.25 ? dt : 1.0 / 60.0;

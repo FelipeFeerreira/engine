@@ -9,6 +9,7 @@
 #include "core/profiler.h"
 #include "render/IRenderer.h"
 #include "render/camera3d.h"
+#include "render/capture.h"
 #include "render/font.h"
 #include "render/gltf.h"
 #include "render/image.h"
@@ -105,7 +106,7 @@ int run_demo(const DemoOptions& opts) {
              fonte.atlas.height, fonte.chars.size(), tex_fonte);
 
     enum class Estado { Intro, Jogando, Fim };
-    Estado estado = opts.windowed ? Estado::Intro : Estado::Jogando;
+    Estado estado = (opts.windowed || opts.shot == 1) ? Estado::Intro : Estado::Jogando;
     double tempo_jogo = 0.0;
 
     Camera3D cam;
@@ -254,6 +255,26 @@ int run_demo(const DemoOptions& opts) {
         }
         const double m1 = now_ms();
         ms_hud += m1 - m3d;
+
+        // Captura: no FBO, depois do HUD (o PNG sai com o HUD desenhado).
+        bool capturar = false;
+        if (!opts.screenshot.empty()) {
+            if (opts.shot == 1) {
+                capturar = (frames == 3);                       // tela de início
+            } else if (opts.shot == 2) {
+                capturar = (mundo.coletados() >= 3 && frames > 3);  // jogando com 3/6
+            } else if (opts.shot == 3) {
+                capturar = (estado == Estado::Fim && frames > 3);
+            } else {
+                capturar = false;
+            }
+        }
+        if (capturar) {
+            capturar_png(*r, opts.width, opts.height, opts.screenshot);
+            ENG_INFO("demo", "captura gravada em %s (%dx%d)", opts.screenshot.c_str(),
+                     opts.width, opts.height);
+            rodando = false;
+        }
         n_hud++;
         profiler.set_render_ms(m1 - m0);
         r->end_frame();
@@ -269,7 +290,7 @@ int run_demo(const DemoOptions& opts) {
         ++frames;
 
         if (estado == Estado::Jogando && mundo.terminou()) {
-            if (opts.windowed) {
+            if (opts.windowed || opts.shot == 3) {
                 estado = Estado::Fim;  // mostra o resultado e espera Enter
             } else {
                 rodando = false;       // headless: imprime e sai, como antes

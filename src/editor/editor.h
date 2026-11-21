@@ -43,6 +43,7 @@ struct EditorOptions {
     bool view_3d = false;         // começa no viewport 3D (M4 parte 1)
     int play_ticks = 0;           // >0: para o play depois de N ticks
     std::string scene_path = "assets/scenes/demo.json";
+    std::string screenshot;      // captura a janela no último frame (vazio = não)
     int width = 1400;
     int height = 860;
 };

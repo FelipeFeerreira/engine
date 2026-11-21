@@ -1,6 +1,6 @@
 # engine (nome provisório)
 
-Engine de jogo própria em C++20, feita para portfólio: renderer 2D, editor com gizmo e
+Engine de jogo própria em C++20, feita para portfólio (versão em inglês para portfólio: [`PORTFOLIO.md`](PORTFOLIO.md)): renderer 2D, editor com gizmo e
 undo, e um jogo (Pong) jogável feito só com a engine. Escopo no vault FelipeBrain
 (`30-Projetos/jogos/plano-engine-propria.md`); checklist por marco em
 [`docs/M1.md`](docs/M1.md), [`docs/M2.md`](docs/M2.md) e [`docs/M3.md`](docs/M3.md).

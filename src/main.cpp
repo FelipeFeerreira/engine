@@ -37,6 +37,8 @@ struct Args {
     bool editor = false;
     bool bench = false;
     bool demo = false;
+    std::string screenshot;
+    int shot = 0;
     bool demo_finish = false;
     int demo_w = 1280;
     int demo_h = 720;
@@ -89,6 +91,13 @@ Args parse_args(int argc, char** argv) {
             a.editor = true;
         } else if (std::strcmp(t, "demo") == 0) {
             a.demo = true;
+        } else if (std::strcmp(t, "--screenshot") == 0 && i + 1 < argc) {
+            a.screenshot = argv[++i];
+        } else if (std::strcmp(t, "--shot") == 0 && i + 1 < argc) {
+            const std::string modo = argv[++i];
+            if (modo == "intro") a.shot = 1;
+            else if (modo == "meio") a.shot = 2;
+            else if (modo == "fim") a.shot = 3;
         } else if (std::strcmp(t, "--finish") == 0) {
             a.demo_finish = true;
         } else if (std::strcmp(t, "bench") == 0) {
@@ -192,6 +201,8 @@ int main(int argc, char** argv) {
         o.width = args.demo_w;
         o.height = args.demo_h;
         o.finish = !o.windowed || args.demo_finish;
+        o.screenshot = args.screenshot;
+        o.shot = args.shot;
         const int rc = eng::run_demo(o);
         eng::log_close();
         return rc;
@@ -225,6 +236,7 @@ int main(int argc, char** argv) {
         opts.probe = args.editor_probe;
         opts.view_3d = args.editor_3d;
         opts.scene_path = args.editor_scene;
+        opts.screenshot = args.screenshot;
         opts.width = args.editor_w;
         opts.height = args.editor_h;
         const int rc = eng::run_editor(opts);

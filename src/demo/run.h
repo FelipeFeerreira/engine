@@ -1,6 +1,8 @@
 #pragma once
 // Modo demo 3D (M6): monta a cena com o que a engine já tem (chão, caixas, modelo glTF
 // texturizado por instância), roda o jogador com colisão e coleta.
+#include <string>
+
 #include "demo/demo.h"
 
 namespace eng {
@@ -12,6 +14,8 @@ struct DemoOptions {
     int width = 1280;
     int height = 720;
     bool finish = false;         // glFinish por frame (mede GPU de verdade)
+    std::string screenshot;      // caminho do PNG (vazio = não captura)
+    int shot = 0;                // 0 = último frame, 1 = intro, 2 = meio (3/6), 3 = fim
 };
 
 int run_demo(const DemoOptions& opts);
