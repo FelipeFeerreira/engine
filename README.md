@@ -11,6 +11,7 @@ undo, e um jogo (Pong) jogável feito só com a engine. Escopo no vault FelipeBr
 |---|---|
 | Plataforma | janela SDL3 + **OpenGL 4.6 Core** (Mesa 26.0.8, Intel UHD 630), loop de passo fixo com teto, log, assert/crash com backtrace, arena allocator, input por ação |
 | Render | `IRenderer` (GL 4.6 e nulo), sprite batch com ordenação por layer/textura, atlas PNG via `stb_image`, rotação de sprite, câmera 2D, alvo offscreen (FBO) com blit letterbox |
+| 3D (M4 parte 1) | `Camera3D` em perspectiva com órbita, mesh com VAO/VBO, forward shading de uma luz direcional + ambiente e depth test; sem sombra e sem glTF ainda ([`docs/M4.md`](docs/M4.md)) |
 | Jogo | Pong (P1): AABB, placar em 7 segmentos, IA com atraso de reação, modos janela e `--headless` |
 | Editor | dock, hierarquia, inspetor, cena em JSON, gizmo de mover/girar/escalar com snap, undo/redo, multi-seleção, hot reload de cena e de atlas, play-in-editor |
 | Instrumentação | `logs/frame.csv` (tick, render, frame, memória, draw calls, sprites), profiler de primitivas do driver |
@@ -37,8 +38,8 @@ O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas 
 ## Rodar
 
 ```sh
-./build/engine_tests                     # suíte de lógica: 342 checagens
-./build/engine_gl_tests                  # suíte de GL (FBO + glReadPixels): 32 checagens
+./build/engine_tests                     # suíte de lógica: 366 checagens
+./build/engine_gl_tests                  # suíte de GL (FBO + glReadPixels): 44 checagens
 ./build/engine 600                       # smoke headless: 600 frames, 600 ticks, 0 descartados
 ./build/engine window 300                # janela real (ESC fecha)
 ./build/engine window sprites 10000 60   # demo do batch (acrescente --naive para comparar)
@@ -74,6 +75,7 @@ O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas 
 | Play-in-editor | `F5`; `Esc` sai. No play há **autoplay** (bot) ou teclado (setas / W-S) quando desmarcado |
 | Salvar | `Ctrl+S` → JSON da cena em `assets/scenes/demo.json` |
 | Hot reload | editar a cena JSON ou trocar `assets/atlas.png` em disco atualiza a tela sem reiniciar |
+| Ver em 3D | tecla `4` (cubo girando, plano, luz direcional); `--3d` na linha de comando. Sem sombra e sem glTF ainda |
 
 O play roda num FBO de **1280x720** e o painel recebe um blit letterbox, então redimensionar
 a janela não distorce. No editor, o painel do jogo mostra a cena (edição) ou o Pong (play).
@@ -85,14 +87,16 @@ nesta máquina; o que veio de teste está marcado no `docs/`.
 
 | Medida | Valor |
 |---|---|
-| Suíte de lógica | **342/342** |
-| Suíte de GL (precisa de display) | **32/32** |
+| Suíte de lógica | **366/366** |
+| Suíte de GL (precisa de display) | **44/44** |
 | Partida completa headless (`--to-end`) | **5x0 em 5.049 ticks** (1 chamada de desenho/frame) |
 | Batch: 10.000 sprites | **1 chamada / 4,47 ms** por frame sem vsync; **10.000 chamadas / 70,87 ms** com `--naive` (mesmos 776.216 px) |
 | Pong no editor (play, 1280x720) | **9.335 px de sprite** (3,24% da caixa), **1 chamada**, mundo **1,121 ms**, blit 0,007 ms, frame 16,171 ms (vsync) |
 | Editor em edição (1280x720) | 3 chamadas sem seleção, 4 com destaque; 21.517 px de sprite |
 | Caixa do jogo (letterbox) | 1280x720 → **716x403** (1,7767); 1600x900 → **896x504** (1,7778); alvo 16:9 = 1,7778 |
 | Rotação de sprite (FBO 200x100) | 90° → **1.600 px**; 45° → **1.638 px**, caixa 70x70 (era 80x20) |
+| Editor 3D (`--3d`) | 94.384 px de conteúdo, **3 chamadas** (plano + 2 cubos), mundo **1,594 ms** contra 1,225 ms no 2D |
+| Depth test (FBO 320x180) | centro `rgb=29,40,116` (cubo da frente, azul) com o de trás desenhado depois; lado `rgb=29,116,40` (verde, sem oclusão) |
 | Cena padrão | 6 entidades, JSON de **2.230 bytes**, recarregada byte-idêntica (teste) |
 | Frame vazio headless (M1) | 0,21 µs de média (600 frames) |
 | Loop com 3 s de trava, teto 5 (M1) | 5 passos executados, 175 descartados, sem espiral |
@@ -122,6 +126,8 @@ A sonda de pixel do editor mede **duas coisas**: a caixa do blit e os pixels de 
   GitHub Actions (`.github/workflows/ci.yml`) está escrito e não roda.
 - **Windows não testado**: o build de lá (VS 2022 + vcpkg) está documentado, não executado.
 - Gizmo de escala é **uniforme** (não por eixo) e o snap do girar é fixo em 15°.
+- 3D é mínimo: sem shadow map, sem carregador glTF, sem material/transparência, e o critério
+  "1080p com 200+ draw calls" do plano **não** foi medido (a cena 3D tem 3 chamadas).
 - Id de entidade é reciclado **sem geração no handle**: id não serve como referência entre
   sessões (a seleção é limpa no apagar e o undo trabalha com o JSON da cena).
 - O play-in-editor **não escreve** na cena; o stop restaura o estado de antes do play.

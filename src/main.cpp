@@ -37,6 +37,7 @@ struct Args {
     bool editor_play = false;
     bool editor_save = false;
     bool editor_probe = false;
+    bool editor_3d = false;
     std::string editor_scene = "assets/scenes/demo.json";
     int editor_w = 1400;
     int editor_h = 860;
@@ -79,6 +80,8 @@ Args parse_args(int argc, char** argv) {
             a.editor_save = true;
         } else if (std::strcmp(t, "--probe") == 0) {
             a.editor_probe = true;
+        } else if (std::strcmp(t, "--3d") == 0) {
+            a.editor_3d = true;
         } else if (std::strcmp(t, "--size") == 0 && i + 1 < argc) {
             int lw = 0, lh = 0;
             if (std::sscanf(argv[++i], "%dx%d", &lw, &lh) == 2 && lw > 320 && lh > 240) {
@@ -157,6 +160,7 @@ int main(int argc, char** argv) {
         opts.start_play = args.editor_play;
         opts.save_and_exit = args.editor_save;
         opts.probe = args.editor_probe;
+        opts.view_3d = args.editor_3d;
         opts.scene_path = args.editor_scene;
         opts.width = args.editor_w;
         opts.height = args.editor_h;

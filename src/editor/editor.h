@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "game/pong.h"
+#include "render/camera3d.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/camera2d.h"
@@ -39,6 +40,7 @@ struct EditorOptions {
     bool start_play = false;
     bool save_and_exit = false;
     bool probe = false;           // lê os pixels do painel do jogo e conta cobertura
+    bool view_3d = false;         // começa no viewport 3D (M4 parte 1)
     int play_ticks = 0;           // >0: para o play depois de N ticks
     std::string scene_path = "assets/scenes/demo.json";
     int width = 1400;
@@ -72,6 +74,18 @@ public:
 
     // Desenha a cena (edição) ou o Pong (play) na viewport do painel informado.
     void draw_world(IRenderer& r, float vp_w, float vp_h);
+
+    // --- M4 parte 1: viewport 3D ------------------------------------------------
+    // Meshes criados pelo app (o editor não tem contexto GL para criar).
+    void set_meshes(std::uint32_t cubo, std::uint32_t plano) {
+        mesh_cubo_ = cubo;
+        mesh_plano_ = plano;
+    }
+    bool view_3d() const { return view_3d_; }
+    void set_view_3d(bool on) { view_3d_ = on; }
+    void toggle_view_3d() { view_3d_ = !view_3d_; }
+    void set_3d_time(float t) { tempo_3d_ = t; }
+    Camera3D& camera3d() { return camera3d_; }
 
     // --- M3b/2: gizmo de translação com grid snap -------------------------------
     // Ponto de mundo -> entidade com sprite sob ele (0 = nada). Testa a caixa girada.
@@ -139,6 +153,11 @@ private:
     float drag_ang0_ = 0.0f;
     std::string play_snapshot_;
     TextureId atlas_texture_ = kTextureDefault;
+    bool view_3d_ = false;
+    std::uint32_t mesh_cubo_ = 0;
+    std::uint32_t mesh_plano_ = 0;
+    Camera3D camera3d_;
+    float tempo_3d_ = 0.0f;
     bool reload_enabled_ = true;
     std::filesystem::file_time_type mtime_{};
 };

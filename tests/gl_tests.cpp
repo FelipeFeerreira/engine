@@ -14,6 +14,9 @@
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/camera2d.h"
+#include "render/camera3d.h"
+#include "render/mesh.h"
+#include "core/math.h"
 
 namespace {
 int g_pass = 0;
@@ -185,6 +188,67 @@ void test_probe_vazio_e_com_sprite(eng::IRenderer& r) {
     std::printf("  probe letterbox: caixa %lld px (esperado %d)\n", blit.caixa, 400 * 225);
 }
 
+
+// M4 parte 1: mesh 3D na tela, depth test ocultando o objeto de trás, e o 2D
+// continuando a funcionar depois da passada 3D.
+void test_3d_depth_e_contagem(eng::IRenderer& r) {
+    const std::uint32_t cubo = r.create_mesh(eng::make_cube_mesh(0.5f));
+    CHECK(cubo != 0);
+
+    CHECK(r.begin_target(320, 180));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    eng::Camera3D cam;
+    cam.set_perspective(60.0f, 320.0f / 180.0f, 0.1f, 100.0f);
+    cam.orbit(eng::Vec3(0.0f, 0.0f, 0.0f), 4.0f, 0.0f, 0.0f);  // olho em +z
+    CHECK(r.begin_3d(cam));
+
+    // PERTO primeiro (azul), LONGE depois (vermelho). O de trás é maior do que o
+    // "escondido" no centro: se o depth test não estivesse ligado, o vermelho
+    // (desenhado por último) apareceria no centro.
+    r.draw_mesh(cubo, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.0f, 0.0f)),
+                eng::Color{0.25f, 0.35f, 1.0f, 1.0f});
+    r.draw_mesh(cubo, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.0f, -2.0f)),
+                eng::Color{1.0f, 0.25f, 0.2f, 1.0f});
+    // um terceiro, longe e de lado: prova que o de trás desenha quando não é ocluído
+    eng::Mat4 lado = glm::translate(eng::Mat4(1.0f), eng::Vec3(1.6f, 0.0f, -2.0f));
+    lado = glm::scale(lado, eng::Vec3(0.6f));
+    r.draw_mesh(cubo, lado, eng::Color{0.25f, 1.0f, 0.35f, 1.0f});
+    r.end_3d();
+    CHECK(r.stats().draw_calls == 3);  // draw_mesh já conta, e são 3 meshes
+    r.end_frame();
+    const int chamadas_3d = r.stats().draw_calls;
+
+    std::uint8_t centro[4] = {0, 0, 0, 0};
+    std::uint8_t atras[4] = {0, 0, 0, 0};
+    CHECK(r.read_region(160, 90, 1, 1, centro));  // centro: cubo da frente
+    CHECK(r.read_region(202, 90, 1, 1, atras));   // lado: cubo de trás, sem oclusão
+    r.end_target();
+
+    CHECK(chamadas_3d == 3);                    // 3 meshes = 3 chamadas
+    CHECK(centro[2] > centro[0] + 20);          // azul ganhou do vermelho (depth)
+    CHECK(atras[1] > atras[0] + 20);            // verde do cubo de trás apareceu
+    std::printf("  3D: %d chamadas | centro rgb=%u,%u,%u | atras rgb=%u,%u,%u\n", chamadas_3d,
+                centro[0], centro[1], centro[2], atras[0], atras[1], atras[2]);
+
+    // e o 2D continua igual depois da passada 3D
+    CHECK(r.begin_target(200, 100));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    eng::Camera2D cam2(200.0f, 100.0f);
+    r.set_camera(cam2);
+    eng::Sprite sp;
+    sp.rect = eng::Rect{0.0f, 0.0f, 80.0f, 20.0f};
+    sp.uv = eng::uv_for_tile(eng::make_demo_atlas(), 0);
+    sp.rot = 90.0f;
+    r.draw_sprite(sp);
+    r.end_frame();
+    std::uint8_t px2d[4] = {0, 0, 0, 0};
+    CHECK(r.read_region(100, 80, 1, 1, px2d));  // (0,30) do mundo: dentro do sprite girado
+    r.end_target();
+    CHECK(px2d[0] + px2d[1] + px2d[2] > 100);
+}
+
 }  // namespace
 
 int main() {
@@ -223,6 +287,7 @@ int main() {
     test_rotacao_no_framebuffer(*r);
     test_letterbox(*r);
     test_probe_vazio_e_com_sprite(*r);
+    test_3d_depth_e_contagem(*r);
 
     r->shutdown();
     delete r;

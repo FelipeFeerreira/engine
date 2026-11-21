@@ -390,7 +390,30 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
     r.begin_frame();
     r.clear(Color{0.05f, 0.06f, 0.09f, 1.0f});
 
-    if (playing_) {
+    if (!playing_ && view_3d_) {
+        // Passada 3D (M4 parte 1): câmera orbitando, cubo girando, luz direcional,
+        // teste de profundidade ligado pelo backend.
+        camera3d_.set_perspective(60.0f, vp_w > 0.0f && vp_h > 0.0f ? vp_w / vp_h : 16.0f / 9.0f,
+                                  0.1f, 100.0f);
+        camera3d_.orbit(Vec3(0.0f, 0.6f, 0.0f), 7.0f, tempo_3d_ * 18.0f, 22.0f);
+        if (r.begin_3d(camera3d_)) {
+            if (mesh_plano_ != 0) {
+                r.draw_mesh(mesh_plano_, glm::translate(Mat4(1.0f), Vec3(0.0f, -0.5f, 0.0f)),
+                            Color{0.42f, 0.45f, 0.50f, 1.0f});
+            }
+            if (mesh_cubo_ != 0) {
+                Mat4 giro = glm::rotate(glm::translate(Mat4(1.0f), Vec3(0.0f, 0.6f, 0.0f)),
+                                        deg_to_rad(tempo_3d_ * 45.0f), Vec3(0.0f, 1.0f, 0.0f));
+                giro = glm::rotate(giro, deg_to_rad(tempo_3d_ * 30.0f), Vec3(1.0f, 0.0f, 0.0f));
+                r.draw_mesh(mesh_cubo_, giro, Color{0.88f, 0.82f, 0.35f, 1.0f});
+                // segundo cubo atrás e ao lado: parte dele fica oculta pelo primeiro
+                Mat4 atras = glm::translate(Mat4(1.0f), Vec3(1.7f, 0.35f, -2.6f));
+                atras = glm::scale(atras, Vec3(0.8f));
+                r.draw_mesh(mesh_cubo_, atras, Color{0.35f, 0.55f, 0.95f, 1.0f});
+            }
+            r.end_3d();
+        }
+    } else if (playing_) {
         // Pong dentro do editor: câmera enquadra o campo inteiro no painel.
         const float zoom = std::fmin(vp_w / 1280.0f, vp_h / 720.0f);
         camera_.set_viewport(vp_w, vp_h);

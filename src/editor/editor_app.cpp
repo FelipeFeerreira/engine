@@ -27,6 +27,7 @@
 #include "editor/probe.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
+#include "render/mesh.h"
 
 namespace eng {
 namespace {
@@ -209,6 +210,10 @@ void painel_jogo(Editor& ed) {
         ImGui::SameLine();
         ImGui::TextDisabled(ed.autoplay() ? "bot na raquete esquerda"
                                           : "teclado: setas ou W/S");
+    } else if (ed.view_3d()) {
+        ImGui::Text("3D  |  yaw %.0f  pitch %.0f  dist %.1f%s", ed.camera3d().yaw(),
+                    ed.camera3d().pitch(), ed.camera3d().distance(),
+                    ed.dirty() ? "  |  (nao salvo)" : "");
     } else {
         ImGui::Text("EDICAO  |  %zu entidades  |  camera %.0f, %.0f%s", ed.scene().count(),
                     ed.camera().position().x, ed.camera().position().y,
@@ -251,8 +256,8 @@ void barra_de_status(Editor& ed) {
     const char* modo = ed.gizmo_mode() == GizmoMode::Translate
                            ? "mover (1)"
                            : (ed.gizmo_mode() == GizmoMode::Rotate ? "girar (2)" : "escalar (3)");
-    ImGui::TextDisabled("gizmo: %s | arrastar no painel move/gira/escala | shift+clique soma | "
-                        "Delete apaga | F5 play | Ctrl+S salva | Ctrl+Z/Y desfaz | Esc sai",
+    ImGui::TextDisabled("gizmo: %s | 4 alterna 2D/3D | shift+clique soma | Delete apaga | "
+                        "F5 play | Ctrl+S salva | Ctrl+Z/Y desfaz | Esc sai",
                         modo);
     ImGui::End();
 }
@@ -308,8 +313,13 @@ int run_editor(const EditorOptions& opts) {
     if (!do_png) atlas = make_demo_atlas(4, 4, 32);
     renderer->create_texture(atlas.width, atlas.height, atlas.rgba.data());
 
+    // Meshes do modo 3D (M4 parte 1): cubo com normal por face e plano do chão.
+    const std::uint32_t mesh_cubo = renderer->create_mesh(make_cube_mesh(0.5f));
+    const std::uint32_t mesh_plano = renderer->create_mesh(make_plane_mesh(4.0f, 0.0f));
+
     Editor editor;
     editor.set_atlas(atlas);
+    editor.set_meshes(mesh_cubo, mesh_plano);
     editor.load_or_default(opts.scene_path);
     FileWatcher asset_watch;
     asset_watch.set_path("assets/atlas.png");
@@ -327,6 +337,7 @@ int run_editor(const EditorOptions& opts) {
              opts.scene_path.c_str(), editor.scene().count());
 
     if (opts.start_play) editor.start_play();
+    if (opts.view_3d) editor.set_view_3d(true);
 
     int frames = 0;
     long long cobertura = -1;
@@ -334,6 +345,7 @@ int run_editor(const EditorOptions& opts) {
     int w_px = opts.width;
     int h_px = opts.height;
     double ms_mundo = 0.0, ms_mundo_max = 0.0, ms_blit = 0.0, ms_frame = 0.0;
+    double tempo_3d = 0.0;
     long long n_medido = 0;
     double ultimo = SDL_GetTicks() / 1000.0;
     bool rodando = true;
@@ -360,6 +372,7 @@ int run_editor(const EditorOptions& opts) {
                 if (ev.key.key == SDLK_2) editor.set_gizmo_mode(GizmoMode::Rotate);
                 if (ev.key.key == SDLK_3) editor.set_gizmo_mode(GizmoMode::Scale);
                 if (ev.key.key == SDLK_DELETE) g_apagar_pedido = true;
+                if (ev.key.key == SDLK_4) editor.toggle_view_3d();
             }
         }
 
@@ -516,6 +529,8 @@ int run_editor(const EditorOptions& opts) {
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         SDL_GL_SwapWindow(janela);
 
+        tempo_3d += dt > 0.0 && dt < 0.25 ? dt : 1.0 / 60.0;
+        editor.set_3d_time(static_cast<float>(tempo_3d));
         if (editor.playing()) {
             // Teclado de verdade para a raquete (quando o autoplay está desmarcado).
             const bool* teclas = SDL_GetKeyboardState(nullptr);

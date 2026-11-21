@@ -10,6 +10,8 @@
 #include <cstdint>
 
 #include "render/camera2d.h"
+#include "render/camera3d.h"
+#include "render/mesh.h"
 #include "render/render_types.h"
 
 namespace eng {
@@ -34,6 +36,23 @@ public:
     // Liga/desliga o batch. Desligado = 1 chamada de desenho por sprite: é o A/B que
     // mede o ganho do batch com a mesma geometria e a mesma cena.
     virtual void set_batch_enabled(bool on) { (void)on; }
+
+    // --- passada 3D (M4) -------------------------------------------------------
+    // Sobe um mesh (posição + normal intercaladas, 24 bytes por vértice) e devolve o id.
+    // 0 = falhou. draw_mesh conta como 1 chamada de desenho.
+    virtual std::uint32_t create_mesh(const MeshData& mesh) {
+        (void)mesh;
+        return 0;
+    }
+    // Começa a passada 3D: liga o teste de profundidade e limpa o depth do alvo.
+    virtual bool begin_3d(const Camera3D& cam) {
+        (void)cam;
+        return false;
+    }
+    virtual void draw_mesh(std::uint32_t mesh_id, const Mat4& model, const Color& cor) {
+        (void)mesh_id; (void)model; (void)cor;
+    }
+    virtual void end_3d() {}
 
     // Alvo offscreen de resolução própria (FBO no backend GL). begin_target troca o
     // destino do desenho para uma textura w x h; blit_target copia essa textura para a

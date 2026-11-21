@@ -19,6 +19,8 @@
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/camera2d.h"
+#include "render/camera3d.h"
+#include "render/mesh.h"
 #include "render/demo_scene.h"
 #include "render/sprite_batch.h"
 #include "scene/scene.h"
@@ -1044,6 +1046,86 @@ void test_asset_watcher() {
     CHECK(!w.mudou());  // só dispara uma vez por mudança
 }
 
+// ---- M4 parte 1: câmera 3D e dados de mesh ----------------------------------
+
+void test_camera3d() {
+    using namespace eng;
+    Camera3D cam;
+    cam.set_perspective(60.0f, 16.0f / 9.0f, 0.1f, 100.0f);
+    cam.orbit(Vec3(0.0f, 0.0f, 0.0f), 5.0f, 0.0f, 0.0f);  // olhando de +z
+
+    // olho a `distance` do alvo, no eixo z quando yaw=pitch=0
+    const Vec3 olho = cam.eye();
+    CHECK_NEAR(glm::length(olho - cam.target()), 5.0f, 1e-4f);
+    CHECK_NEAR(olho.x, 0.0f, 1e-4f);
+    CHECK_NEAR(olho.y, 0.0f, 1e-4f);
+    CHECK_NEAR(olho.z, 5.0f, 1e-4f);
+
+    // na view, o alvo cai em (0,0,-distance)
+    const Vec4 alvo_na_view = cam.view() * Vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    CHECK_NEAR(alvo_na_view.z, -5.0f, 1e-4f);
+
+    // projeção: um ponto no meio do frustum cai no centro do clip space
+    const Vec4 centro = cam.view_proj() * Vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    CHECK(centro.w > 0.0f);
+    CHECK_NEAR(centro.x / centro.w, 0.0f, 1e-4f);
+    CHECK_NEAR(centro.y / centro.w, 0.0f, 1e-4f);
+
+    // o mesmo ponto de mundo aparece mais perto do centro com fov menor
+    Camera3D estreita;
+    estreita.set_perspective(30.0f, 16.0f / 9.0f, 0.1f, 100.0f);
+    estreita.orbit(Vec3(0.0f, 0.0f, 0.0f), 5.0f, 0.0f, 0.0f);
+    const Vec4 a = cam.view_proj() * Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+    const Vec4 b = estreita.view_proj() * Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+    CHECK(std::fabs(b.x / b.w) > std::fabs(a.x / a.w));
+
+    // mat3 da projeção embute o aspecto (x e y não são iguais com aspecto != 1)
+    const Mat4 p = cam.proj();
+    CHECK_NEAR(p[1][1] / p[0][0], cam.aspect(), 1e-3f);
+
+    // pitch é limitado a +-89 graus (não vira de cabeça para baixo)
+    cam.orbit(Vec3(0.0f, 0.0f, 0.0f), 5.0f, 0.0f, 200.0f);
+    CHECK_NEAR(cam.pitch(), 89.0f, 1e-4f);
+    cam.orbit(Vec3(0.0f, 0.0f, 0.0f), -3.0f, 0.0f, 0.0f);  // distância negativa é corrigida
+    CHECK(cam.distance() > 0.0f);
+}
+
+void test_mesh_dados() {
+    using namespace eng;
+    const MeshData cubo = make_cube_mesh(0.5f);
+    CHECK(cubo.valido());
+    CHECK(cubo.vertex_count() == 24);  // 6 faces x 4 cantos (normal por face)
+    CHECK(cubo.indices.size() == 36);  // 12 triângulos
+    bool normais_unitarias = true;
+    bool dentro = true;
+    for (std::size_t i = 0; i < cubo.vertex_count(); ++i) {
+        const float* v = &cubo.vertices[i * kMeshFloatsPerVertex];
+        const float len = std::sqrt(v[3] * v[3] + v[4] * v[4] + v[5] * v[5]);
+        if (std::fabs(len - 1.0f) > 1e-4f) normais_unitarias = false;
+        if (std::fabs(v[0]) > 0.5001f || std::fabs(v[1]) > 0.5001f ||
+            std::fabs(v[2]) > 0.5001f) {
+            dentro = false;
+        }
+    }
+    CHECK(normais_unitarias);
+    CHECK(dentro);
+    for (const std::uint32_t idx : cubo.indices) {
+        if (idx >= cubo.vertex_count()) dentro = false;
+    }
+    CHECK(dentro);
+
+    const MeshData plano = make_plane_mesh(4.0f, 0.0f);
+    CHECK(plano.valido());
+    CHECK(plano.vertex_count() == 4);
+    CHECK(plano.indices.size() == 6);
+    CHECK_NEAR(plano.vertices[4], 1.0f, 1e-6f);  // normal +y do chão
+    CHECK_NEAR(plano.vertices[1 + kMeshFloatsPerVertex * 3], 0.0f, 1e-6f);
+
+    // mesh vazio é recusado (o backend devolve 0)
+    const MeshData vazio;
+    CHECK(!vazio.valido());
+}
+
 }  // namespace
 
 int main() {
@@ -1078,6 +1160,8 @@ int main() {
     test_multi_selecao();
     test_stop_play_restaura();
     test_asset_watcher();
+    test_camera3d();
+    test_mesh_dados();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
