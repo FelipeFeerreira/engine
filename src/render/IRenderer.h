@@ -53,6 +53,8 @@ public:
         (void)mesh_id; (void)model; (void)cor;
     }
     virtual void end_3d() {}
+    // Liga/desliga a consulta da sombra na passada de cor (o A/B do teste por pixel).
+    virtual void set_shadow_enabled(bool on) { (void)on; }
 
     // Alvo offscreen de resolução própria (FBO no backend GL). begin_target troca o
     // destino do desenho para uma textura w x h; blit_target copia essa textura para a

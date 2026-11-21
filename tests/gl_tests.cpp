@@ -15,6 +15,7 @@
 #include "render/atlas.h"
 #include "render/camera2d.h"
 #include "render/camera3d.h"
+#include "render/gltf.h"
 #include "render/mesh.h"
 #include "core/math.h"
 
@@ -198,6 +199,7 @@ void test_3d_depth_e_contagem(eng::IRenderer& r) {
     CHECK(r.begin_target(320, 180));
     r.begin_frame();
     r.clear(eng::kGameClearColor);
+    r.set_shadow_enabled(false);  // esta prova é só do depth test: 3 meshes = 3 chamadas
     eng::Camera3D cam;
     cam.set_perspective(60.0f, 320.0f / 180.0f, 0.1f, 100.0f);
     cam.orbit(eng::Vec3(0.0f, 0.0f, 0.0f), 4.0f, 0.0f, 0.0f);  // olho em +z
@@ -225,7 +227,8 @@ void test_3d_depth_e_contagem(eng::IRenderer& r) {
     CHECK(r.read_region(202, 90, 1, 1, atras));   // lado: cubo de trás, sem oclusão
     r.end_target();
 
-    CHECK(chamadas_3d == 3);                    // 3 meshes = 3 chamadas
+    CHECK(chamadas_3d == 3);                    // sem sombra: 3 meshes = 3 chamadas
+    r.set_shadow_enabled(true);
     CHECK(centro[2] > centro[0] + 20);          // azul ganhou do vermelho (depth)
     CHECK(atras[1] > atras[0] + 20);            // verde do cubo de trás apareceu
     std::printf("  3D: %d chamadas | centro rgb=%u,%u,%u | atras rgb=%u,%u,%u\n", chamadas_3d,
@@ -247,6 +250,71 @@ void test_3d_depth_e_contagem(eng::IRenderer& r) {
     CHECK(r.read_region(100, 80, 1, 1, px2d));  // (0,30) do mundo: dentro do sprite girado
     r.end_target();
     CHECK(px2d[0] + px2d[1] + px2d[2] > 100);
+}
+
+
+// M4 parte 2: sombra direcional provada por pixel (mesma cena com sombra e sem).
+void test_sombra_direcional(eng::IRenderer& r) {
+    const std::uint32_t cubo = r.create_mesh(eng::make_cube_mesh(0.5f));
+    const std::uint32_t plano = r.create_mesh(eng::make_plane_mesh(3.0f, 0.0f));
+    const std::uint32_t modelo = r.create_mesh(eng::load_gltf_mesh("assets/models/cubo.gltf").mesh);
+    CHECK(cubo != 0 && plano != 0 && modelo != 0);
+
+    const int W = 320, H = 180;
+    std::vector<std::uint8_t> sem, com;
+    const auto render = [&](bool sombra, std::vector<std::uint8_t>& out) {
+        CHECK(r.begin_target(W, H));
+        r.begin_frame();
+        r.clear(eng::kGameClearColor);
+        eng::Camera3D cam;
+        cam.set_perspective(60.0f, static_cast<float>(W) / H, 0.1f, 100.0f);
+        cam.orbit(eng::Vec3(0.0f, 0.3f, 0.0f), 6.5f, 130.0f, 28.0f);
+        r.set_shadow_enabled(sombra);
+        CHECK(r.begin_3d(cam));
+        r.draw_mesh(plano, eng::Mat4(1.0f), eng::Color{0.85f, 0.85f, 0.85f, 1.0f});
+        r.draw_mesh(cubo, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.95f, 0.0f)),
+                    eng::Color{0.90f, 0.75f, 0.40f, 1.0f});
+        r.draw_mesh(modelo, glm::translate(eng::Mat4(1.0f), eng::Vec3(1.6f, 0.6f, -1.2f)),
+                    eng::Color{0.35f, 0.60f, 0.95f, 1.0f});
+        r.end_3d();
+        r.end_frame();
+        out.assign(static_cast<std::size_t>(W) * H * 4, 0);
+        CHECK(r.read_region(0, 0, W, H, out.data()));
+        r.end_target();
+    };
+
+    render(false, sem);  // mesmo material, sem consultar a sombra
+    render(true, com);   // com shadow map + PCF 3x3
+
+    long long escureceu = 0, clareou = 0;
+    int maior_dif = 0, mx = -1, my = -1;
+    for (int i = 0; i < W * H; ++i) {
+        const int a = sem[i * 4] + sem[i * 4 + 1] + sem[i * 4 + 2];
+        const int b = com[i * 4] + com[i * 4 + 1] + com[i * 4 + 2];
+        const int d = a - b;
+        if (d > 20) ++escureceu;
+        if (d < -20) ++clareou;
+        if (d > maior_dif) {
+            maior_dif = d;
+            mx = i % W;
+            my = i / W;
+        }
+    }
+    CHECK(escureceu > 200);   // existe uma região de sombra de verdade
+    CHECK(clareou == 0);      // sombra só escurece (sem "acne" que estoure para cima)
+    CHECK(maior_dif > 40);
+    if (mx >= 0) {
+        const int i = my * W + mx;
+        std::printf("  sombra: %lld px escurecidos, %lld clareados | maior queda %d em (%d,%d): "
+                    "rgb %u,%u,%u -> %u,%u,%u\n",
+                    escureceu, clareou, maior_dif, mx, my, sem[i * 4], sem[i * 4 + 1],
+                    sem[i * 4 + 2], com[i * 4], com[i * 4 + 1], com[i * 4 + 2]);
+    }
+
+    // a passada de sombra entra na contagem de chamadas do frame
+    render(true, com);
+    CHECK(r.stats().draw_calls >= 6);  // 3 na cor + 3 na profundidade
+    std::printf("  3D com sombra: %d chamadas no frame\n", r.stats().draw_calls);
 }
 
 }  // namespace
@@ -288,6 +356,7 @@ int main() {
     test_letterbox(*r);
     test_probe_vazio_e_com_sprite(*r);
     test_3d_depth_e_contagem(*r);
+    test_sombra_direcional(*r);
 
     r->shutdown();
     delete r;

@@ -20,6 +20,7 @@
 #include "render/atlas.h"
 #include "render/camera2d.h"
 #include "render/camera3d.h"
+#include "render/gltf.h"
 #include "render/mesh.h"
 #include "render/demo_scene.h"
 #include "render/sprite_batch.h"
@@ -1126,6 +1127,97 @@ void test_mesh_dados() {
     CHECK(!vazio.valido());
 }
 
+// ---- M4 parte 2: carregador glTF ---------------------------------------------
+
+void test_gltf() {
+    using namespace eng;
+    bool escreveu = false;
+
+    // 1) .gltf com data URI e .glb com chunk BIN dão o mesmo mesh
+    const GltfResult g = load_gltf_mesh("assets/models/cubo.gltf");
+    CHECK(g.ok);
+    CHECK(g.mesh.valido());
+    CHECK(g.mesh.vertex_count() == 24);
+    CHECK(g.mesh.indices.size() == 36);
+    CHECK(g.nome == "cubo");
+    CHECK(g.erro.empty());
+
+    const GltfResult b = load_gltf_mesh("assets/models/cubo.glb");
+    CHECK(b.ok);
+    CHECK(b.mesh.vertex_count() == 24);
+    CHECK(b.mesh.indices.size() == 36);
+    if (g.ok && b.ok) {
+        CHECK_NEAR(b.mesh.vertices[0], g.mesh.vertices[0], 1e-6f);
+        CHECK_NEAR(b.mesh.vertices[3], g.mesh.vertices[3], 1e-6f);  // first normal x
+        CHECK(b.mesh.indices[0] == g.mesh.indices[0]);
+    }
+    // primeiros 3 vértices são uma face com normal (0,0,1)
+    CHECK_NEAR(g.mesh.vertices[5], 1.0f, 1e-6f);  // nz do vértice 0
+
+    // 2) arquivo que não existe
+    const GltfResult nada = load_gltf_mesh("/tmp/opencode/nao-existe.gltf");
+    CHECK(!nada.ok);
+    CHECK(nada.erro.find("abrir") != std::string::npos);
+
+    // 3) buffer externo (.bin) é recusado com mensagem
+    const std::string p_externo = "/tmp/opencode/gltf-externo.gltf";
+    if (std::FILE* f = std::fopen(p_externo.c_str(), "w")) {
+        std::fputs(R"({"asset":{"version":"2.0"},"buffers":[{"uri":"dados.bin","byteLength":36}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":0},"indices":0,"mode":4}]}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+"bufferViews":[{"buffer":0,"byteLength":36}]})", f);
+        std::fclose(f);
+        escreveu = true;
+    }
+    CHECK(escreveu);
+    const GltfResult externo = load_gltf_mesh(p_externo);
+    CHECK(!externo.ok);
+    CHECK(externo.erro.find("uri externa") != std::string::npos);
+
+    // 4) sem NORMAL: recusa e diz o motivo
+    const std::string p_sem_nor = "/tmp/opencode/gltf-sem-normal.gltf";
+    if (std::FILE* f = std::fopen(p_sem_nor.c_str(), "w")) {
+        std::fputs(R"({"asset":{"version":"2.0"},"buffers":[{"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAA==","byteLength":36}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":0,"mode":4}]}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+"bufferViews":[{"buffer":0,"byteLength":36}]})", f);
+        std::fclose(f);
+    }
+    const GltfResult sem_nor = load_gltf_mesh(p_sem_nor);
+    CHECK(!sem_nor.ok);
+    CHECK(sem_nor.erro.find("NORMAL") != std::string::npos);
+
+    // 5) versão e modo de primitiva errados
+    const std::string p_v1 = "/tmp/opencode/gltf-v1.gltf";
+    if (std::FILE* f = std::fopen(p_v1.c_str(), "w")) {
+        std::fputs(R"({"asset":{"version":"1.0"},"meshes":[]})", f);
+        std::fclose(f);
+    }
+    const GltfResult v1 = load_gltf_mesh(p_v1);
+    CHECK(!v1.ok);
+    CHECK(v1.erro.find("versao") != std::string::npos);
+
+    const std::string p_modo = "/tmp/opencode/gltf-modo.gltf";
+    if (std::FILE* f = std::fopen(p_modo.c_str(), "w")) {
+        std::fputs(R"({"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":0},"indices":0,"mode":5}]}]})", f);
+        std::fclose(f);
+    }
+    const GltfResult modo = load_gltf_mesh(p_modo);
+    CHECK(!modo.ok);
+    CHECK(modo.erro.find("TRIANGLES") != std::string::npos);
+
+    // 6) data URI: base64 válido decodifica, inválido não
+    bool ok = false;
+    const std::vector<std::uint8_t> d = decode_data_uri(
+        "data:application/octet-stream;base64,AAECAw==", &ok);
+    CHECK(ok);
+    CHECK(d.size() == 4);
+    CHECK(d[0] == 0 && d[1] == 1 && d[2] == 2 && d[3] == 3);
+    (void)decode_data_uri("data:application/octet-stream;base64,@@@@", &ok);
+    CHECK(!ok);
+    CHECK(decode_data_uri("nao-e-data-uri", &ok).empty());
+}
+
 }  // namespace
 
 int main() {
@@ -1162,6 +1254,7 @@ int main() {
     test_asset_watcher();
     test_camera3d();
     test_mesh_dados();
+    test_gltf();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

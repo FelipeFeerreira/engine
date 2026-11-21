@@ -81,6 +81,7 @@ public:
         mesh_cubo_ = cubo;
         mesh_plano_ = plano;
     }
+    void set_modelo(std::uint32_t m) { mesh_modelo_ = m; }
     bool view_3d() const { return view_3d_; }
     void set_view_3d(bool on) { view_3d_ = on; }
     void toggle_view_3d() { view_3d_ = !view_3d_; }
@@ -156,6 +157,7 @@ private:
     bool view_3d_ = false;
     std::uint32_t mesh_cubo_ = 0;
     std::uint32_t mesh_plano_ = 0;
+    std::uint32_t mesh_modelo_ = 0;
     Camera3D camera3d_;
     float tempo_3d_ = 0.0f;
     bool reload_enabled_ = true;

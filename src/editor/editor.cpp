@@ -401,13 +401,18 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
                 r.draw_mesh(mesh_plano_, glm::translate(Mat4(1.0f), Vec3(0.0f, -0.5f, 0.0f)),
                             Color{0.42f, 0.45f, 0.50f, 1.0f});
             }
-            if (mesh_cubo_ != 0) {
-                Mat4 giro = glm::rotate(glm::translate(Mat4(1.0f), Vec3(0.0f, 0.6f, 0.0f)),
+            // Modelo carregado de glTF (se houver); senão, o cubo gerado em memória.
+            const std::uint32_t girando = mesh_modelo_ != 0 ? mesh_modelo_ : mesh_cubo_;
+            if (girando != 0) {
+                Mat4 giro = glm::rotate(glm::translate(Mat4(1.0f), Vec3(0.0f, 0.9f, 0.0f)),
                                         deg_to_rad(tempo_3d_ * 45.0f), Vec3(0.0f, 1.0f, 0.0f));
                 giro = glm::rotate(giro, deg_to_rad(tempo_3d_ * 30.0f), Vec3(1.0f, 0.0f, 0.0f));
-                r.draw_mesh(mesh_cubo_, giro, Color{0.88f, 0.82f, 0.35f, 1.0f});
-                // segundo cubo atrás e ao lado: parte dele fica oculta pelo primeiro
-                Mat4 atras = glm::translate(Mat4(1.0f), Vec3(1.7f, 0.35f, -2.6f));
+                giro = glm::scale(giro, Vec3(1.2f));
+                r.draw_mesh(girando, giro, Color{0.88f, 0.82f, 0.35f, 1.0f});
+            }
+            if (mesh_cubo_ != 0) {
+                // segundo objeto atrás e ao lado: parte dele fica oculta pelo primeiro
+                Mat4 atras = glm::translate(Mat4(1.0f), Vec3(1.8f, 0.4f, -2.2f));
                 atras = glm::scale(atras, Vec3(0.8f));
                 r.draw_mesh(mesh_cubo_, atras, Color{0.35f, 0.55f, 0.95f, 1.0f});
             }

@@ -27,6 +27,7 @@
 #include "editor/probe.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
+#include "render/gltf.h"
 #include "render/mesh.h"
 
 namespace eng {
@@ -317,9 +318,22 @@ int run_editor(const EditorOptions& opts) {
     const std::uint32_t mesh_cubo = renderer->create_mesh(make_cube_mesh(0.5f));
     const std::uint32_t mesh_plano = renderer->create_mesh(make_plane_mesh(4.0f, 0.0f));
 
+    // Modelo de glTF (M4 parte 2): carrega e sobe; se falhar, avisa e usa só o cubo.
+    const GltfResult modelo = load_gltf_mesh("assets/models/cubo.gltf");
+    std::uint32_t mesh_modelo = 0;
+    if (modelo.ok) {
+        mesh_modelo = renderer->create_mesh(modelo.mesh);
+        ENG_INFO("editor", "glTF carregado: %s (%zu vertices, %zu indices)%s%s",
+                 modelo.nome.c_str(), modelo.mesh.vertex_count(), modelo.mesh.indices.size(),
+                 modelo.avisos.empty() ? "" : " | ", modelo.avisos.c_str());
+    } else {
+        ENG_WARN("editor", "glTF nao carregou: %s", modelo.erro.c_str());
+    }
+
     Editor editor;
     editor.set_atlas(atlas);
     editor.set_meshes(mesh_cubo, mesh_plano);
+    editor.set_modelo(mesh_modelo);
     editor.load_or_default(opts.scene_path);
     FileWatcher asset_watch;
     asset_watch.set_path("assets/atlas.png");
