@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <array>
 #include <cstring>
 #include <vector>
 
@@ -21,6 +22,7 @@
 #include "render/camera2d.h"
 #include "render/camera3d.h"
 #include "render/gltf.h"
+#include "render/image.h"
 #include "render/mesh.h"
 #include "render/demo_scene.h"
 #include "render/sprite_batch.h"
@@ -1330,6 +1332,92 @@ void test_gltf_cena_completa() {
     CHECK(simples.avisos.find("sem luz") != std::string::npos);
 }
 
+// ---- M5 parte 1: hierarquia de nós e textura por material ---------------------
+
+void test_gltf_hierarquia() {
+    using namespace eng;
+    const GltfCena c = load_gltf("assets/models/hierarquia.gltf");
+    CHECK(c.ok);
+    CHECK(c.meshes.size() == 1);
+    CHECK(c.nos.size() == 1);        // só o filho tem mesh
+    CHECK(c.nos_sem_mesh >= 1);      // o pai não tem mesh e não vira parte
+    if (c.nos.empty()) return;
+    const GltfCena::No& no = c.nos[0];
+    CHECK(no.nome == "filho");
+
+    // Conta à mão: pai = R_y(30°) * escala(2); filho = T(1,0,0).
+    // Origem do filho no mundo = R_y(30°) * (2,0,0) = (1.7320, 0, -1.0)
+    CHECK_NEAR(no.mundo[3][0], 1.7320508f, 1e-4f);
+    CHECK_NEAR(no.mundo[3][1], 0.0f, 1e-4f);
+    CHECK_NEAR(no.mundo[3][2], -1.0f, 1e-4f);
+
+    // Canto do cubo (0.5,0.5,0.5) no espaço do filho:
+    // mundo * canto = R_y(30°) * (escala 2 * (1.5,0.5,0.5)) = (3.0980, 1.0, -0.6339)
+    const Vec4 canto = no.mundo * Vec4(0.5f, 0.5f, 0.5f, 1.0f);
+    CHECK_NEAR(canto.x, 3.0980762f, 1e-3f);
+    CHECK_NEAR(canto.y, 1.0f, 1e-4f);
+    CHECK_NEAR(canto.z, -0.6339746f, 1e-3f);
+
+    // A escala do pai entra: a aresta do cubo dobra de tamanho no mundo.
+    const Vec4 a = no.mundo * Vec4(-0.5f, 0.0f, 0.0f, 1.0f);
+    const Vec4 b = no.mundo * Vec4(0.5f, 0.0f, 0.0f, 1.0f);
+    CHECK_NEAR(glm::length(Vec3(b - a)), 2.0f, 1e-3f);
+}
+
+void test_gltf_textura() {
+    using namespace eng;
+    const GltfCena c = load_gltf("assets/models/texturizado.gltf");
+    CHECK(c.ok);
+    CHECK(c.meshes.size() == 1);
+    CHECK(c.meshes[0].primitivas.size() == 1);
+    const GltfPrimitiva& p = c.meshes[0].primitivas[0];
+    CHECK(p.imagem.size() > 50);  // bytes do PNG vieram do arquivo ao lado
+    CHECK(p.imagem_uri.find("textura-2x2.png") != std::string::npos);
+    CHECK(p.mesh.tem_uv());
+    CHECK(p.mesh.uvs.size() == p.mesh.vertex_count() * 2);
+    // UV do primeiro canto da primeira face é (0,1) no arquivo
+    CHECK_NEAR(p.mesh.uvs[0], 0.0f, 1e-6f);
+    CHECK_NEAR(p.mesh.uvs[1], 1.0f, 1e-6f);
+
+    // decodifica a imagem: 2x2 com quatro cores distintas
+    Image img;
+    CHECK(decode_image(p.imagem.data(), p.imagem.size(), img));
+    CHECK(img.width == 2);
+    CHECK(img.height == 2);
+    if (img.width == 2 && img.height == 2) {
+        const auto px = [&](int x, int y) {
+            const std::size_t o = (static_cast<std::size_t>(y) * 2 + x) * 4;
+            return std::array<int, 3>{img.rgba[o], img.rgba[o + 1], img.rgba[o + 2]};
+        };
+        const auto a = px(0, 0), b = px(1, 0), cc = px(0, 1), d = px(1, 1);
+        CHECK(a[0] > 200 && a[1] < 60);    // vermelho
+        CHECK(b[1] > 150 && b[0] < 60);    // verde
+        CHECK(cc[2] > 180 && cc[0] < 80);  // azul
+        CHECK(d[0] > 200 && d[1] > 180);   // amarelo
+        CHECK((a[0] != b[0]) && (cc[2] != d[2]));
+    }
+
+    // imagem que não existe: erro com mensagem (nunca desenhar errado calado)
+    const std::string p_quebrada = "/tmp/opencode/gltf-textura-faltando.gltf";
+    std::FILE* f = std::fopen("assets/models/texturizado.gltf", "rb");
+    std::string texto;
+    if (f) {
+        char buf[4096];
+        std::size_t n = 0;
+        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) texto.append(buf, n);
+        std::fclose(f);
+    }
+    const std::size_t pos = texto.find("textura-2x2.png");
+    if (pos != std::string::npos) texto.replace(pos, 15, "nao-existe.png0");
+    if (std::FILE* out = std::fopen(p_quebrada.c_str(), "w")) {
+        std::fputs(texto.c_str(), out);
+        std::fclose(out);
+    }
+    const GltfCena quebrada = load_gltf(p_quebrada);
+    CHECK(!quebrada.ok);
+    CHECK(quebrada.erro.find("imagem da textura nao carregou") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -1368,6 +1456,8 @@ int main() {
     test_mesh_dados();
     test_gltf();
     test_gltf_cena_completa();
+    test_gltf_hierarquia();
+    test_gltf_textura();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

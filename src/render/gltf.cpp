@@ -1,6 +1,7 @@
 #include "render/gltf.h"
 
 #include <cstring>
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -365,6 +366,47 @@ GltfCena load_gltf(const std::string& path) {
         }
     }
 
+    // Texturas: materials[].baseColorTexture.index -> textures[].source -> images[].uri
+    // (data URI ou arquivo ao lado do .gltf). Bytes ficam crus; quem decodifica é a engine.
+    std::vector<int> materiais_textura;
+    std::vector<int> fontes_textura;
+    std::vector<std::pair<std::string, std::vector<std::uint8_t>>> imagens_textura;
+    if (doc.contains("textures") && doc["textures"].is_array()) {
+        for (const auto& t : doc["textures"]) {
+            fontes_textura.push_back(t.value("source", -1));
+        }
+    }
+    if (doc.contains("images") && doc["images"].is_array()) {
+        for (const auto& im : doc["images"]) {
+            std::string uri_img = im.value("uri", std::string(""));
+            std::vector<std::uint8_t> bytes;
+            bool ok_img = false;
+            if (!uri_img.empty()) {
+                if (uri_img.rfind("data:", 0) == 0) {
+                    bytes = decode_data_uri(uri_img, &ok_img);
+                } else {
+                    const std::filesystem::path alvo = pasta / uri_img;
+                    ok_img = ler_arquivo(alvo.string(), bytes);
+                    if (ok_img) uri_img = alvo.string();
+                }
+            }
+            imagens_textura.emplace_back(uri_img, ok_img ? bytes : std::vector<std::uint8_t>{});
+        }
+    }
+    if (doc.contains("materials") && doc["materials"].is_array()) {
+        for (const auto& m : doc["materials"]) {
+            int tex = -1;
+            if (m.contains("pbrMetallicRoughness") &&
+                m["pbrMetallicRoughness"].contains("baseColorTexture")) {
+                const auto& bct = m["pbrMetallicRoughness"]["baseColorTexture"];
+                if (bct.contains("index") && bct["index"].is_number()) {
+                    tex = bct["index"].get<int>();
+                }
+            }
+            materiais_textura.push_back(tex);
+        }
+    }
+
     // Todos os meshes e todas as primitivas.
     bool alguma_normal_gerada = false;
     bool alguma_mode_ignorada = false;
@@ -430,6 +472,15 @@ GltfCena load_gltf(const std::string& path) {
             }
             GltfPrimitiva gp;
             const std::size_t n = pos.size() / 3;
+            if (attrs.contains("TEXCOORD_0")) {
+                std::vector<float> uv;
+                if (!ler_floats(doc, buffers, doc["accessors"][attrs["TEXCOORD_0"].get<int>()], 2,
+                                uv, erro)) {
+                    cena.erro = "TEXCOORD_0 (" + gm.nome + "): " + erro;
+                    return cena;
+                }
+                if (uv.size() == n * 2) gp.mesh.uvs = std::move(uv);
+            }
             gp.mesh.vertices.resize(n * kMeshFloatsPerVertex);
             for (std::size_t i = 0; i < n; ++i) {
                 gp.mesh.vertices[i * 6 + 0] = pos[i * 3 + 0];
@@ -450,6 +501,23 @@ GltfCena load_gltf(const std::string& path) {
                     gp.cor = cores_material[mat];
                     gp.material = nomes_material[mat];
                 }
+                // Textura do material: baseColorTexture -> textures[i].source -> images[j]
+                if (mat < materiais_textura.size() && materiais_textura[mat] >= 0) {
+                    const int tex = materiais_textura[mat];
+                    if (tex < static_cast<int>(fontes_textura.size())) {
+                        const int img = fontes_textura[static_cast<std::size_t>(tex)];
+                        if (img >= 0 && img < static_cast<int>(imagens_textura.size())) {
+                            const auto& par = imagens_textura[static_cast<std::size_t>(img)];
+                            gp.imagem = par.second;
+                            gp.imagem_uri = par.first;
+                            if (gp.imagem.empty()) {
+                                cena.erro = "imagem da textura nao carregou: " + par.first +
+                                            " (material '" + gp.material + "')";
+                                return cena;
+                            }
+                        }
+                    }
+                }
             }
             gm.primitivas.push_back(std::move(gp));
             ++cena.primitivas_total;
@@ -466,21 +534,96 @@ GltfCena load_gltf(const std::string& path) {
                        " primitiva(s) com mode != TRIANGLES ignorada(s); ";
     }
 
-    // Nós com mesh (posição da instância) e câmera/luz.
+    // Hierarquia de nós: matriz local (T*R*S ou `matrix`) composta até a raiz.
     if (doc.contains("nodes") && doc["nodes"].is_array()) {
-        for (const auto& no : doc["nodes"]) {
-            if (!no.contains("mesh") || !no["mesh"].is_number()) continue;
-            GltfCena::No n;
-            n.mesh = no["mesh"].get<std::size_t>();
-            if (n.mesh >= cena.meshes.size()) continue;
-            if (no.contains("translation") && no["translation"].is_array() &&
-                no["translation"].size() >= 3) {
-                n.translacao = Vec3(no["translation"][0].get<float>(),
-                                    no["translation"][1].get<float>(),
-                                    no["translation"][2].get<float>());
+        const std::size_t total = doc["nodes"].size();
+        std::vector<std::vector<std::size_t>> filhos(total);
+        std::vector<std::string> nomes_no(total);
+        std::vector<Mat4> locais(total, Mat4(1.0f));
+        std::vector<int> mesh_do_no(total, -1);
+        std::vector<bool> tem_pai(total, false);
+
+        for (std::size_t i = 0; i < total; ++i) {
+            const auto& no = doc["nodes"][i];
+            nomes_no[i] = no.value("name", std::string("no"));
+            if (no.contains("children") && no["children"].is_array()) {
+                for (const auto& c : no["children"]) {
+                    const std::size_t ci = c.get<std::size_t>();
+                    if (ci < total) {
+                        filhos[i].push_back(ci);
+                        tem_pai[ci] = true;
+                    }
+                }
             }
-            cena.nos.push_back(n);
+            if (no.contains("mesh") && no["mesh"].is_number()) {
+                mesh_do_no[i] = no["mesh"].get<int>();
+            }
+            Mat4 m(1.0f);
+            if (no.contains("matrix") && no["matrix"].is_array() && no["matrix"].size() == 16) {
+                // glTF guarda a matriz por coluna
+                for (int col = 0; col < 4; ++col) {
+                    for (int lin = 0; lin < 4; ++lin) {
+                        m[col][lin] = no["matrix"][col * 4 + lin].get<float>();
+                    }
+                }
+            } else {
+                Vec3 t(0.0f), s(1.0f);
+                Quat q(1.0f, 0.0f, 0.0f, 0.0f);
+                if (no.contains("translation") && no["translation"].is_array() &&
+                    no["translation"].size() >= 3) {
+                    t = Vec3(no["translation"][0].get<float>(), no["translation"][1].get<float>(),
+                             no["translation"][2].get<float>());
+                }
+                if (no.contains("scale") && no["scale"].is_array() && no["scale"].size() >= 3) {
+                    s = Vec3(no["scale"][0].get<float>(), no["scale"][1].get<float>(),
+                             no["scale"][2].get<float>());
+                }
+                if (no.contains("rotation") && no["rotation"].is_array() &&
+                    no["rotation"].size() >= 4) {
+                    // glTF: quaternion (x, y, z, w) -> glm: (w, x, y, z)
+                    q = Quat(no["rotation"][3].get<float>(), no["rotation"][0].get<float>(),
+                             no["rotation"][1].get<float>(), no["rotation"][2].get<float>());
+                }
+                m = glm::translate(Mat4(1.0f), t) * glm::mat4_cast(q) * glm::scale(Mat4(1.0f), s);
+            }
+            locais[i] = m;
         }
+
+        // Raízes: as listadas em scenes[0].nodes; se não houver, os nós sem pai.
+        std::vector<std::size_t> raizes;
+        if (doc.contains("scenes") && doc["scenes"].is_array() && !doc["scenes"].empty() &&
+            doc["scenes"][0].contains("nodes")) {
+            for (const auto& r : doc["scenes"][0]["nodes"]) {
+                const std::size_t ri = r.get<std::size_t>();
+                if (ri < total) raizes.push_back(ri);
+            }
+        }
+        if (raizes.empty()) {
+            for (std::size_t i = 0; i < total; ++i) {
+                if (!tem_pai[i]) raizes.push_back(i);
+            }
+        }
+
+        // Percorre a árvore compondo as matrizes (com guarda contra ciclo).
+        std::vector<int> visitado(total, 0);
+        std::function<void(std::size_t, const Mat4&)> visita = [&](std::size_t i,
+                                                                   const Mat4& pai) {
+            if (i >= total || visitado[i] >= 2) return;
+            ++visitado[i];
+            const Mat4 mundo = pai * locais[i];
+            if (mesh_do_no[i] >= 0 && static_cast<std::size_t>(mesh_do_no[i]) < cena.meshes.size()) {
+                GltfCena::No n;
+                n.mesh = static_cast<std::size_t>(mesh_do_no[i]);
+                n.mundo = mundo;
+                n.translacao = Vec3(mundo[3]);
+                n.nome = nomes_no[i];
+                cena.nos.push_back(n);
+            } else {
+                ++cena.nos_sem_mesh;
+            }
+            for (const std::size_t f : filhos[i]) visita(f, mundo);
+        };
+        for (const std::size_t r : raizes) visita(r, Mat4(1.0f));
     }
     if (cena.nos.empty()) {
         // Sem nós: desenha cada mesh na origem (não é erro).

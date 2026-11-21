@@ -62,6 +62,7 @@ layout(location = 3) in vec4 iM1;
 layout(location = 4) in vec4 iM2;
 layout(location = 5) in vec4 iM3;
 layout(location = 6) in vec4 iCor;
+layout(location = 7) in vec2 aUV;
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform int uInstanciado;   // 1 = matriz/cor vêm das instâncias
@@ -69,7 +70,9 @@ uniform vec4 uCor;
 out vec3 vNormal;
 out vec3 vMundo;
 out vec4 vCor;
+out vec2 vUV;
 void main() {
+    vUV = aUV;
     mat4 M = (uInstanciado == 1) ? mat4(iM0, iM1, iM2, iM3) : uModel;
     vCor = (uInstanciado == 1) ? iCor : uCor;
     vNormal = mat3(M) * aNormal;   // normal em espaço de mundo (escala uniforme)
@@ -105,6 +108,9 @@ const char* kFragment3DSrc = R"GLSL(
 in vec3 vNormal;
 in vec3 vMundo;
 in vec4 vCor;              // material (rgb) + alpha
+in vec2 vUV;
+uniform sampler2D uTex3;   // textura do material (quando existe)
+uniform int uTemTex;       // 0 = só a cor
 uniform vec3 uLuzDir;      // direção em que a luz viaja
 uniform vec3 uLuzCor;      // cor da luz principal
 uniform vec3 uLuz2Dir;     // segunda luz direcional (sem sombra)
@@ -140,7 +146,10 @@ void main() {
     float sombra = fator_sombra();
     float ndl2 = max(dot(n, -normalize(uLuz2Dir)), 0.0);      // luz 2 (sem sombra)
     float luz = uAmbiente + (1.0 - uAmbiente) * ndl * sombra + uLuz2 * ndl2;
-    oCor = vec4(vCor.rgb * luz * uLuzCor, vCor.a);            // material: cor + alpha
+    // Material: cor base x textura (se o material tiver imagem e o mesh tiver UV).
+    vec3 base = vCor.rgb;
+    if (uTemTex == 1) base *= texture(uTex3, vUV).rgb;
+    oCor = vec4(base * luz * uLuzCor, vCor.a);                // material: cor + alpha
 }
 )GLSL";
 
@@ -252,6 +261,8 @@ public:
             u3_luz2dir_ = glGetUniformLocation(program3d_, "uLuz2Dir");
             u3_luz2_ = glGetUniformLocation(program3d_, "uLuz2");
             u3_luzcor_ = glGetUniformLocation(program3d_, "uLuzCor");
+            u3_tex3_ = glGetUniformLocation(program3d_, "uTex3");
+            u3_temtex_ = glGetUniformLocation(program3d_, "uTemTex");
             u3_cor4_ = glGetUniformLocation(program3d_, "uCor");
             u3_inst_ = glGetUniformLocation(program3d_, "uInstanciado");
         }
@@ -492,17 +503,31 @@ public:
         }
         MeshGpu g;
         g.index_count = static_cast<GLsizei>(mesh.indices.size());
+        g.tem_uv = mesh.tem_uv();
+        // Com UV o vértice vira pos(3) + normal(3) + uv(2) = 32 B; sem UV, 24 B.
+        std::vector<float> vbo;
+        const std::size_t n_vert = mesh.vertex_count();
+        if (g.tem_uv) {
+            vbo.resize(n_vert * 8);
+            for (std::size_t i = 0; i < n_vert; ++i) {
+                for (int c = 0; c < 6; ++c) vbo[i * 8 + c] = mesh.vertices[i * 6 + c];
+                vbo[i * 8 + 6] = mesh.uvs[i * 2 + 0];
+                vbo[i * 8 + 7] = mesh.uvs[i * 2 + 1];
+            }
+        } else {
+            vbo = mesh.vertices;
+        }
+        g.stride = g.tem_uv ? 8 * 4 : kMeshStrideBytes;
         glCreateBuffers(1, &g.vbo);
-        glNamedBufferStorage(g.vbo,
-                             static_cast<GLsizeiptr>(mesh.vertices.size() * sizeof(float)),
-                             mesh.vertices.data(), 0);  // estático
+        glNamedBufferStorage(g.vbo, static_cast<GLsizeiptr>(vbo.size() * sizeof(float)),
+                             vbo.data(), 0);  // estático
         glCreateBuffers(1, &g.ebo);
         glNamedBufferStorage(g.ebo,
                              static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(std::uint32_t)),
                              mesh.indices.data(), 0);
         // VAO "simples": só posição e normal.
         glCreateVertexArrays(1, &g.vao);
-        glVertexArrayVertexBuffer(g.vao, 0, g.vbo, 0, kMeshStrideBytes);
+        glVertexArrayVertexBuffer(g.vao, 0, g.vbo, 0, g.tem_uv ? 8 * 4 : kMeshStrideBytes);
         glVertexArrayElementBuffer(g.vao, g.ebo);
         glEnableVertexArrayAttrib(g.vao, 0);
         glVertexArrayAttribFormat(g.vao, 0, 3, GL_FLOAT, GL_FALSE, 0);
@@ -510,6 +535,11 @@ public:
         glEnableVertexArrayAttrib(g.vao, 1);
         glVertexArrayAttribFormat(g.vao, 1, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float));
         glVertexArrayAttribBinding(g.vao, 1, 0);
+        if (g.tem_uv) {
+            glEnableVertexArrayAttrib(g.vao, 7);
+            glVertexArrayAttribFormat(g.vao, 7, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float));
+            glVertexArrayAttribBinding(g.vao, 7, 0);
+        }
 
         // VAO de instância: mesma geometria + matriz e cor por instância (divisor 1).
         glCreateBuffers(1, &g.inst_vbo);
@@ -518,7 +548,7 @@ public:
                           static_cast<GLsizeiptr>(g.inst_capacity * kInstanceBytes), nullptr,
                           GL_DYNAMIC_DRAW);
         glCreateVertexArrays(1, &g.vao_inst);
-        glVertexArrayVertexBuffer(g.vao_inst, 0, g.vbo, 0, kMeshStrideBytes);
+        glVertexArrayVertexBuffer(g.vao_inst, 0, g.vbo, 0, g.tem_uv ? 8 * 4 : kMeshStrideBytes);
         glVertexArrayElementBuffer(g.vao_inst, g.ebo);
         glEnableVertexArrayAttrib(g.vao_inst, 0);
         glVertexArrayAttribFormat(g.vao_inst, 0, 3, GL_FLOAT, GL_FALSE, 0);
@@ -526,6 +556,11 @@ public:
         glEnableVertexArrayAttrib(g.vao_inst, 1);
         glVertexArrayAttribFormat(g.vao_inst, 1, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float));
         glVertexArrayAttribBinding(g.vao_inst, 1, 0);
+        if (g.tem_uv) {
+            glEnableVertexArrayAttrib(g.vao_inst, 7);
+            glVertexArrayAttribFormat(g.vao_inst, 7, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float));
+            glVertexArrayAttribBinding(g.vao_inst, 7, 0);
+        }
         glVertexArrayVertexBuffer(g.vao_inst, 1, g.inst_vbo, 0, kInstanceBytes);
         for (int i = 0; i < 4; ++i) {  // matriz 4x4 em 4 atributos
             glEnableVertexArrayAttrib(g.vao_inst, 2 + i);
@@ -699,6 +734,8 @@ private:
         GLuint inst_vbo = 0;
         std::size_t inst_capacity = 0;
         GLsizei index_count = 0;
+        bool tem_uv = false;
+        int stride = 0;
     };
 
     static constexpr int kInstanceFloats = 20;  // mat4 (16) + cor rgba (4)
@@ -750,6 +787,15 @@ private:
     }
 
     void enviar_instancias(MeshGpu& g, const std::vector<MeshInstance>& inst, bool sombra) {
+        const TextureId tex = inst.empty() ? kTextureDefault : inst[0].textura;
+        if (!sombra && program3d_) {
+            const bool usar = g.tem_uv && tex != kTextureDefault;
+            glUniform1i(u3_temtex_, usar ? 1 : 0);
+            if (usar) {
+                glBindTextureUnit(2, gl_texture_for(tex));
+                glUniform1i(u3_tex3_, 2);
+            }
+        }
         if (inst.size() > g.inst_capacity) {
             g.inst_capacity = inst.size() * 2;
             glNamedBufferData(g.inst_vbo,
@@ -881,6 +927,8 @@ private:
     GLint u3_luz2dir_ = -1;
     GLint u3_luz2_ = -1;
     GLint u3_luzcor_ = -1;
+    GLint u3_tex3_ = -1;
+    GLint u3_temtex_ = -1;
     GLint u3_cor4_ = -1;
     GLint u3_inst_ = -1;
     GLint us_inst_ = -1;

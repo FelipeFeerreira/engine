@@ -29,4 +29,24 @@ bool load_image(const std::string& path, Image& out) {
     return true;
 }
 
+bool decode_image(const std::uint8_t* dados, std::size_t n, Image& out) {
+    if (!dados || n == 0) return false;
+    int w = 0, h = 0, canais = 0;
+    stbi_uc* px = stbi_load_from_memory(dados, static_cast<int>(n), &w, &h, &canais, 4);
+    if (!px) {
+        ENG_ERROR("image", "nao decodifiquei a imagem da memoria: %s", stbi_failure_reason());
+        return false;
+    }
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192) {
+        ENG_ERROR("image", "imagem com tamanho invalido: %dx%d", w, h);
+        stbi_image_free(px);
+        return false;
+    }
+    out.width = w;
+    out.height = h;
+    out.rgba.assign(px, px + static_cast<std::size_t>(w) * h * 4);
+    stbi_image_free(px);
+    return true;
+}
+
 }  // namespace eng

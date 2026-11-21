@@ -59,6 +59,7 @@ public:
         Mat4 model{1.0f};
         Color cor{};
         float alpha = 1.0f;
+        TextureId textura = kTextureDefault;  // 0 = sem textura (só a cor do material)
     };
     // N instâncias do MESMO mesh em 1 chamada de desenho. Se alguma tiver alpha < 1,
     // elas entram na lista transparente (ordenada de trás para frente no end_3d).

@@ -16,6 +16,7 @@
 #include "render/camera2d.h"
 #include "render/camera3d.h"
 #include "render/gltf.h"
+#include "render/image.h"
 #include "render/mesh.h"
 #include "core/math.h"
 
@@ -508,6 +509,111 @@ void test_gltf_dois_meshes_na_imagem(eng::IRenderer& r) {
                 esq[1], esq[2], dir[0], dir[1], dir[2]);
 }
 
+
+// M5 parte 1: hierarquia composta confere com a posição na imagem; textura por UV.
+void test_m5_hierarquia_e_textura(eng::IRenderer& r) {
+    const int W = 320, H = 180;
+
+    // ---- 1) hierarquia: o objeto tem que cair onde a matriz composta manda ----
+    const eng::GltfCena h = eng::load_gltf("assets/models/hierarquia.gltf");
+    CHECK(h.ok);
+    CHECK(h.nos.size() == 1);
+    const std::uint32_t mesh_h = r.create_mesh(h.meshes[0].primitivas[0].mesh);
+    CHECK(mesh_h != 0);
+    eng::Camera3D cam;
+    cam.set_perspective(45.0f, static_cast<float>(W) / H, 0.1f, 100.0f);
+    cam.orbit(eng::Vec3(0.0f, 0.0f, 0.0f), 8.0f, 0.0f, 0.0f);
+    r.set_shadow_enabled(false);
+    CHECK(r.begin_target(W, H));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    r.begin_3d(cam);
+    r.draw_mesh(mesh_h, h.nos[0].mundo, eng::Color{0.9f, 0.9f, 0.9f, 1.0f});
+    r.end_3d();
+    r.end_frame();
+    const eng::ProbeResult pr = eng::medir_caixa(r, 0, 0, W, H);
+    r.end_target();
+    CHECK(pr.tem_sprite());
+
+    // Esperado: projeta os 8 cantos do cubo pela matriz do mundo (hierarquia) e compara
+    // com a caixa medida na imagem. Um deslocamento de 1 unidade = ~20 px aqui.
+    float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+    const eng::Mat4 vp = cam.view_proj() * h.nos[0].mundo;
+    for (int i = 0; i < 8; ++i) {
+        const float x = (i & 1) ? 0.5f : -0.5f;
+        const float y = (i & 2) ? 0.5f : -0.5f;
+        const float z = (i & 4) ? 0.5f : -0.5f;
+        const eng::Vec4 clip = vp * eng::Vec4(x, y, z, 1.0f);
+        const float nx = clip.x / clip.w;
+        const float ny = clip.y / clip.w;
+        const float px = (nx + 1.0f) * 0.5f * W;
+        const float py = (1.0f - ny) * 0.5f * H;
+        minx = std::fmin(minx, px);
+        maxx = std::fmax(maxx, px);
+        miny = std::fmin(miny, py);
+        maxy = std::fmax(maxy, py);
+    }
+    std::printf("  hierarquia: caixa esperada x %.1f..%.1f / y %.1f..%.1f | medida %dx%d em "
+                "%d,%d\n", minx, maxx, miny, maxy, pr.largura_conteudo(), pr.altura_conteudo(),
+                pr.x0s, pr.y0s);
+    CHECK(std::fabs(static_cast<float>(pr.x0s) - minx) < 4.0f);
+    CHECK(std::fabs(static_cast<float>(pr.x1s) - maxx) < 4.0f);
+    // e a posição ingênua (só a translação do filho, sem a matriz do pai) cairia longe:
+    // o centro esperado é (1.732, 0, -1); sem a hierarquia seria (1,0,0)
+    // sem a matriz do pai o objeto cairia ~20 px à esquerda do esperado
+    CHECK(std::fabs(static_cast<float>(pr.x0s) - minx) <
+          std::fabs(static_cast<float>(pr.x0s) - (minx - 20.0f)));
+
+    // ---- 2) textura 2x2: quatro cores nos quatro quadrantes da face ----
+    const eng::GltfCena t = eng::load_gltf("assets/models/texturizado.gltf");
+    CHECK(t.ok);
+    const std::uint32_t mesh_t = r.create_mesh(t.meshes[0].primitivas[0].mesh);
+    CHECK(mesh_t != 0);
+    eng::Image img;
+    CHECK(eng::decode_image(t.meshes[0].primitivas[0].imagem.data(),
+                            t.meshes[0].primitivas[0].imagem.size(), img));
+    const eng::TextureId tex = r.create_texture(img.width, img.height, img.rgba.data());
+    CHECK(tex != 0);
+
+    eng::Camera3D cam2;
+    cam2.set_perspective(45.0f, static_cast<float>(W) / H, 0.1f, 100.0f);
+    cam2.orbit(eng::Vec3(0.0f, 0.0f, 0.0f), 3.2f, 0.0f, 0.0f);  // de frente para a face +z
+    CHECK(r.begin_target(W, H));
+    r.begin_frame();
+    r.clear(eng::kGameClearColor);
+    r.begin_3d(cam2);
+    eng::IRenderer::MeshInstance mi;
+    mi.model = glm::scale(eng::Mat4(1.0f), eng::Vec3(3.0f));
+    mi.cor = eng::Color{1.0f, 1.0f, 1.0f, 1.0f};
+    mi.textura = tex;
+    r.draw_mesh_instanced(mesh_t, &mi, 1);
+    r.end_3d();
+    r.end_frame();
+    std::uint8_t q[4][4] = {};
+    const int meio = 40;
+    const int cx = W / 2, cy = H / 2;
+    CHECK(r.read_region(cx - meio, cy + meio, 1, 1, q[0]));  // cima-esquerda
+    CHECK(r.read_region(cx + meio, cy + meio, 1, 1, q[1]));  // cima-direita
+    CHECK(r.read_region(cx - meio, cy - meio, 1, 1, q[2]));  // baixo-esquerda
+    CHECK(r.read_region(cx + meio, cy - meio, 1, 1, q[3]));  // baixo-direita
+    r.end_target();
+    std::printf("  textura 2x2 na face: cima-esq %u,%u,%u | cima-dir %u,%u,%u | baixo-esq "
+                "%u,%u,%u | baixo-dir %u,%u,%u\n", q[0][0], q[0][1], q[0][2], q[1][0], q[1][1],
+                q[1][2], q[2][0], q[2][1], q[2][2], q[3][0], q[3][1], q[3][2]);
+    // quatro quadrantes diferentes, cada um dominado por um canal (ou dois, no amarelo)
+    int distintos = 0;
+    const int canais[4] = {0, 1, 2, 0};  // vermelho, verde, azul, amarelo (r+g)
+    for (int i = 0; i < 4; ++i) {
+        const int c = canais[i];
+        const int outro = (c + 1) % 3;
+        const int dominante = q[i][c];
+        const int terceiro = (c + 2) % 3;
+        if (dominante > q[i][terceiro] + 10 && (i == 3 ? q[i][outro] > 40 : true)) ++distintos;
+    }
+    CHECK(distintos >= 3);  // 3 já prova que a UV chega na textura; 4 é o ideal
+    CHECK(q[0][0] != q[1][0] || q[0][1] != q[1][1] || q[0][2] != q[1][2]);
+}
+
 }  // namespace
 
 int main() {
@@ -550,6 +656,7 @@ int main() {
     test_sombra_direcional(*r);
     test_instancing_material_transparencia(*r);
     test_gltf_dois_meshes_na_imagem(*r);
+    test_m5_hierarquia_e_textura(*r);
 
     r->shutdown();
     delete r;

@@ -25,7 +25,8 @@ bool pixel_difere(const std::uint8_t rgb[3], const Color& referencia, int limiar
 struct ProbeResult {
     long long caixa = 0;     // pixels do blit
     long long sprites = 0;   // pixels desenhados por cima do clear do jogo
-    int x0 = 0, y0 = 0, x1 = -1, y1 = -1;
+    int x0 = 0, y0 = 0, x1 = -1, y1 = -1;      // caixa do blit
+    int x0s = 0, y0s = 0, x1s = -1, y1s = -1;   // caixa do CONTEÚDO (sprites/meshes)
     bool leu = false;
 
     int largura() const { return x1 >= x0 ? x1 - x0 + 1 : 0; }
@@ -33,6 +34,8 @@ struct ProbeResult {
     float razao() const {
         return altura() > 0 ? static_cast<float>(largura()) / static_cast<float>(altura()) : 0.0f;
     }
+    int largura_conteudo() const { return x1s >= x0s ? x1s - x0s + 1 : 0; }
+    int altura_conteudo() const { return y1s >= y0s ? y1s - y0s + 1 : 0; }
     double fracao_sprites() const {
         return caixa > 0 ? static_cast<double>(sprites) / static_cast<double>(caixa) : 0.0;
     }

@@ -22,4 +22,7 @@ struct Image {
 // se a imagem vier vazia ou se passar do teto de 8192 px por lado.
 bool load_image(const std::string& path, Image& out);
 
+// Mesma coisa a partir dos bytes do arquivo (data URI do glTF, por exemplo).
+bool decode_image(const std::uint8_t* dados, std::size_t n, Image& out);
+
 }  // namespace eng

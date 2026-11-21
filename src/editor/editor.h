@@ -84,12 +84,16 @@ public:
     struct ModeloParte {
         std::uint32_t mesh = 0;
         Color cor{1.0f, 1.0f, 1.0f, 1.0f};
-        Vec3 pos{0.0f, 0.0f, 0.0f};
+        Mat4 mundo{1.0f};                        // transformação composta do nó
+        TextureId textura = kTextureDefault;     // textura do material (0 = só cor)
     };
     void set_modelo(const std::vector<ModeloParte>& partes) { modelo_ = partes; }
     void set_modelo(std::uint32_t m) {
         modelo_.clear();
-        if (m != 0) modelo_.push_back(ModeloParte{m, Color{1.0f, 1.0f, 1.0f, 1.0f}, Vec3(0.0f)});
+        if (m != 0) {
+            modelo_.push_back(ModeloParte{m, Color{1.0f, 1.0f, 1.0f, 1.0f}, Mat4(1.0f),
+                                          kTextureDefault});
+        }
     }
     // Câmera do arquivo glTF (perspectiva): fov/aspecto substituem o padrão do editor.
     void set_camera_arquivo(bool tem, float fov_deg, float aspecto) {

@@ -28,6 +28,7 @@
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/gltf.h"
+#include "render/image.h"
 #include "render/mesh.h"
 
 namespace eng {
@@ -331,7 +332,18 @@ int run_editor(const EditorOptions& opts) {
                 const std::uint32_t id = renderer->create_mesh(prim.mesh);
                 if (id == 0) continue;
                 if (mesh_modelo == 0) mesh_modelo = id;
-                partes.push_back(Editor::ModeloParte{id, prim.cor, no.translacao});
+                TextureId tex = kTextureDefault;
+                if (!prim.imagem.empty()) {
+                    Image img;
+                    if (decode_image(prim.imagem.data(), prim.imagem.size(), img)) {
+                        tex = renderer->create_texture(img.width, img.height, img.rgba.data());
+                        ENG_INFO("editor", "textura do material '%s': %dx%d (textura %u)",
+                                 prim.material.c_str(), img.width, img.height, tex);
+                    } else {
+                        ENG_ERROR("editor", "textura '%s' nao decodificou", prim.imagem_uri.c_str());
+                    }
+                }
+                partes.push_back(Editor::ModeloParte{id, prim.cor, no.mundo, tex});
             }
         }
         if (cena_gltf.camera.presente) {

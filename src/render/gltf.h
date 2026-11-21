@@ -10,7 +10,10 @@
 //   - POSITION como VEC3 float; NORMAL opcional (se faltar, gera normal suave)
 //   - índices ubyte/ushort/uint; accessor com byteOffset/byteStride
 //   - material: `pbrMetallicRoughness.baseColorFactor` (cor; textura é ignorada)
-//   - nós com `mesh` + `translation` (posição do mesh na cena)
+//   - hierarquia de nós: `children` + translation/rotation(quaternion)/scale (ou
+//     `matrix`), com a matriz do mundo composta pela cadeia até a raiz
+//   - TEXCOORD_0 (VEC2 float) e material com `baseColorTexture` (imagem em data URI
+//     ou arquivo ao lado do .gltf)
 //   - `cameras[0].perspective` (yfov/aspect/znear/zfar) e
 //     `extensions.KHR_lights_punctual.lights[0]` (direcional: cor, intensidade e
 //     `direction`; sem `direction`, fica a direção padrão e isso vai no log)
@@ -29,9 +32,12 @@
 namespace eng {
 
 struct GltfPrimitiva {
-    MeshData mesh;
+    MeshData mesh;                        // pos+normal; `mesh.uvs` quando há TEXCOORD_0
     Color cor{1.0f, 1.0f, 1.0f, 1.0f};
     std::string material;
+    // bytes do arquivo de textura do material (PNG/JPG). Vazio = material só com cor.
+    std::vector<std::uint8_t> imagem;
+    std::string imagem_uri;
 };
 
 struct GltfMesh {
@@ -61,9 +67,12 @@ struct GltfCena {
     std::vector<GltfMesh> meshes;
     struct No {
         std::size_t mesh = 0;  // índice em `meshes`
-        Vec3 translacao{0.0f, 0.0f, 0.0f};
+        Mat4 mundo{1.0f};      // transformação COMPLETA (cadeia pai->filho aplicada)
+        Vec3 translacao{0.0f, 0.0f, 0.0f};  // atalho: coluna 3 da matriz do mundo
+        std::string nome;
     };
     std::vector<No> nos;  // nós que apontam para um mesh, na ordem do arquivo
+    int nos_sem_mesh = 0;
     GltfCameraInfo camera;
     GltfLightInfo luz;
     int primitivas_total = 0;

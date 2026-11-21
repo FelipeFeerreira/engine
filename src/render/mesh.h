@@ -14,9 +14,11 @@ constexpr int kMeshStrideBytes = kMeshFloatsPerVertex * 4;
 
 struct MeshData {
     std::vector<float> vertices;          // x,y,z, nx,ny,nz
+    std::vector<float> uvs;               // u,v por vértice (vazio = sem textura)
     std::vector<std::uint32_t> indices;
 
     std::size_t vertex_count() const { return vertices.size() / kMeshFloatsPerVertex; }
+    bool tem_uv() const { return !uvs.empty() && uvs.size() == vertex_count() * 2; }
     bool valido() const {
         if (vertices.empty() || indices.empty()) return false;
         if (vertices.size() % kMeshFloatsPerVertex != 0) return false;

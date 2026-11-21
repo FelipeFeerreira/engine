@@ -407,10 +407,15 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
             if (!modelo_.empty()) {
                 for (const ModeloParte& parte : modelo_) {
                     if (parte.mesh == 0) continue;
-                    Mat4 m = glm::translate(Mat4(1.0f), Vec3(parte.pos.x, parte.pos.y + 0.9f,
-                                                             parte.pos.z));
-                    m = glm::rotate(m, deg_to_rad(tempo_3d_ * 45.0f), Vec3(0.0f, 1.0f, 0.0f));
-                    r.draw_mesh(parte.mesh, m, parte.cor);
+                    // A matriz do nó (hierarquia já composta) sobe um pouco para a cena
+                    // ficar acima do chão; o resto é a transformação do arquivo.
+                    const Mat4 m = glm::translate(Mat4(1.0f), Vec3(0.0f, 0.9f, 0.0f)) *
+                                   parte.mundo;
+                    IRenderer::MeshInstance mi;
+                    mi.model = m;
+                    mi.cor = parte.cor;
+                    mi.textura = parte.textura;
+                    r.draw_mesh_instanced(parte.mesh, &mi, 1);
                 }
             }
             const std::uint32_t girando = modelo_.empty() && mesh_modelo_ != 0 ? mesh_modelo_ : 0;

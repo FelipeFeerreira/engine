@@ -37,7 +37,19 @@ ProbeResult medir_caixa(IRenderer& r, int x, int y, int w, int h, const Color& c
             if (yy < out.y0 || out.caixa == 1) out.y0 = yy;
             if (yy > out.y1) out.y1 = yy;
             // Dentro da caixa: só conta como sprite quem saiu do clear do jogo.
-            if (pixel_difere(p, cor_jogo)) ++out.sprites;
+            if (pixel_difere(p, cor_jogo)) {
+                if (out.sprites == 0) {
+                    out.x0s = xx;
+                    out.y0s = yy;
+                    out.x1s = xx;
+                    out.y1s = yy;
+                }
+                if (xx < out.x0s) out.x0s = xx;
+                if (xx > out.x1s) out.x1s = xx;
+                if (yy < out.y0s) out.y0s = yy;
+                if (yy > out.y1s) out.y1s = yy;
+                ++out.sprites;
+            }
         }
     }
     return out;
