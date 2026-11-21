@@ -2,7 +2,7 @@
 
 Engine de jogo própria em C++20. Escopo em `30-Projetos/jogos/plano-engine-propria.md` (vault FelipeBrain); checklist do M1 em [`docs/M1.md`](docs/M1.md).
 
-## Estado em 20/11/2026
+## Estado em 21/11/2026
 
 Roda **com janela** neste PC: SDL3 + OpenGL 4.6 Core (Mesa 26.0.8, Intel UHD 630), loop de passo fixo com teto, log, assert/crash handler com backtrace, arena, input por ação, profiler em CSV e glm vendorizado.
 
@@ -18,11 +18,24 @@ make run                 # 600 frames headless -> logs/frame.csv e logs/engine.l
 
 Dependências de SDL3/GL foram extraídas de `.deb` em `~/opt/engine-deps` (sem root, aprovado em 21/11). Desfazer: `rm -rf ~/opt/engine-deps`. O `Makefile` detecta esse prefixo sozinho.
 
-## Build oficial (quando a toolchain existir)
+## Build oficial (cmake 3.31.8, desde 21/11)
 
 ```sh
-cmake -B build && cmake --build build && ctest --test-dir build
+export PATH=$HOME/opt/engine-deps/cmake/bin:$PATH
+export CMAKE_PREFIX_PATH=$HOME/opt/engine-deps/usr
+cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DCMAKE_BUILD_RPATH=$HOME/opt/engine-deps/usr/lib/x86_64-linux-gnu
+cmake --build build -j4
+./build/engine_tests          # 38/38
+./build/engine 600            # headless: 600 frames, 600 ticks, 0 descartados
 ```
+
+Medido em 21/11: configure e build ok, **38/38** testes, headless 600/600/0 e janela
+1280×720 em **GL 4.6 Core** com o pixel `20,23,31,255`. Esta máquina tem o runtime do
+Mesa (`libGL.so.1`) e não o symlink de dev, então o `CMakeLists.txt` linka
+`-l:libGL.so.1` nesse caso; com `libgl-dev` de verdade, `find_package(OpenGL)` assume.
+
+Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificável no Windows** — CI não tem tela.
 
 Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificável no Windows** — CI não tem tela.
 
@@ -49,4 +62,4 @@ Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificá
 
 ## Pendências do M1
 
-Falta só o **cmake** (fecha o item 1 com o build oficial) e o **CI no GitHub** (item 9, arquivo pronto).
+Falta só o **CI no GitHub** (item 9, arquivo pronto) — o cmake fechou em 21/11.
