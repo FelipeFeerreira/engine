@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "core/arena.h"
@@ -18,6 +19,7 @@
 #include "core/loop.h"
 #include "core/profiler.h"
 #include "platform/platform.h"
+#include "editor/editor.h"
 #include "game/run.h"
 #include "render/IRenderer.h"
 #include "render/demo_scene.h"
@@ -30,6 +32,12 @@ const eng::Color kClearColor{0.08f, 0.09f, 0.12f, 1.0f};
 struct Args {
     bool janela = false;
     bool game = false;
+    bool editor = false;
+    int editor_frames = 0;
+    bool editor_play = false;
+    bool editor_save = false;
+    bool editor_probe = false;
+    std::string editor_scene = "assets/scenes/demo.json";
     bool game_headless = false;
     bool game_to_end = false;
     long long game_ticks = 600;
@@ -61,6 +69,18 @@ Args parse_args(int argc, char** argv) {
             a.vsync = false;
         } else if (std::strcmp(t, "game") == 0) {
             a.game = true;
+        } else if (std::strcmp(t, "editor") == 0) {
+            a.editor = true;
+        } else if (std::strcmp(t, "--play") == 0) {
+            a.editor_play = true;
+        } else if (std::strcmp(t, "--save-on-exit") == 0) {
+            a.editor_save = true;
+        } else if (std::strcmp(t, "--probe") == 0) {
+            a.editor_probe = true;
+        } else if (std::strcmp(t, "--scene") == 0 && i + 1 < argc) {
+            a.editor_scene = argv[++i];
+        } else if (std::strcmp(t, "--frames") == 0 && i + 1 < argc) {
+            a.editor_frames = std::atoi(argv[++i]);
         } else if (std::strcmp(t, "--headless") == 0) {
             a.game_headless = true;
             esperando_ticks = true;
@@ -120,6 +140,25 @@ int main(int argc, char** argv) {
     }
     eng::log_open("logs/engine.log");
     eng::log_set_min_level(eng::LogLevel::Info);
+
+    // Modo editor: tem janela, ImGui e loop próprios.
+    if (args.editor) {
+#if defined(ENGINE_HAVE_EDITOR)
+        eng::EditorOptions opts;
+        opts.frames = args.editor_frames;
+        opts.start_play = args.editor_play;
+        opts.save_and_exit = args.editor_save;
+        opts.probe = args.editor_probe;
+        opts.scene_path = args.editor_scene;
+        const int rc = eng::run_editor(opts);
+        eng::log_close();
+        return rc;
+#else
+        ENG_ERROR("main", "binario compilado sem o editor (ImGui/SDL3/GL ausentes)");
+        eng::log_close();
+        return 2;
+#endif
+    }
 
     // Modo jogo: tem loop próprio (plataforma, renderer, PongWorld), por isso sai antes.
     if (args.game) {

@@ -5,8 +5,20 @@ project(engine CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Núcleo + editor de estado (sem SDL/ImGui): é o que o binário de teste também compila.
 file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS
-     src/core/*.cpp src/platform/*.cpp src/render/*.cpp src/game/*.cpp)
+     src/core/*.cpp src/platform/*.cpp src/render/*.cpp src/game/*.cpp src/scene/*.cpp
+     src/editor/editor.cpp)
+
+# ImGui (docking) vendorizado: só entra no binário com janela.
+set(IMGUI_DIR third_party/imgui)
+set(IMGUI_SRC
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_sdl3.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp)
 
 add_executable(engine src/main.cpp ${CORE_SRC})
 target_include_directories(engine PRIVATE src third_party third_party/glm)
@@ -41,4 +53,9 @@ if(ENGINE_GL_INCLUDE_DIR AND SDL3_FOUND)
   else()
     target_link_libraries(engine PRIVATE opengl32)
   endif()
+
+  # Editor (M3a): ImGui + backend SDL3/OpenGL3.
+  target_sources(engine PRIVATE src/editor/editor_app.cpp ${IMGUI_SRC})
+  target_compile_definitions(engine PRIVATE ENGINE_HAVE_EDITOR ENGINE_IMGUI_SYSTEM_GL)
+  target_include_directories(engine PRIVATE ${IMGUI_DIR} ${IMGUI_DIR}/backends)
 endif()

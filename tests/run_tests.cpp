@@ -12,11 +12,14 @@
 #include "core/profiler.h"
 #include "game/collision.h"
 #include "game/pong.h"
+#include "editor/editor.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/camera2d.h"
 #include "render/demo_scene.h"
 #include "render/sprite_batch.h"
+#include "scene/scene.h"
+#include "scene/scene_json.h"
 
 namespace {
 int g_pass = 0;
@@ -417,6 +420,130 @@ void test_pong() {
         CHECK(i < 12000);                            // antes: 20.000 ticks (rali eterno)
     }
 }
+// ---- M3a: cena, JSON e estado do editor ----------------------------------------
+
+void test_scene_basico() {
+    using namespace eng;
+    Scene s;
+    const EntityId a = s.create("a");
+    const EntityId b = s.create("b", Transform2D{Vec2(10.0f, 20.0f), Vec2(4.0f, 6.0f), 0.0f});
+    CHECK(a == 1 && b == 2);
+    CHECK(s.count() == 2);
+    CHECK(s.alive(a) && s.alive(b));
+    CHECK(s.name(b) == "b");
+    CHECK(s.sprite(b) == nullptr);
+    CHECK(s.add_sprite(b) != nullptr);
+    CHECK(s.has_sprite(b));
+    CHECK(s.sprite(b)->tile == 0);
+    s.set_parent(b, a);
+    CHECK(s.parent(b) == a);
+    // apagar o pai solta o filho (não deixa referência pendurada)
+    CHECK(s.destroy(a));
+    CHECK(!s.alive(a));
+    CHECK(s.parent(b) == kNoEntity);
+    CHECK(s.count() == 1);
+    CHECK(!s.destroy(a));  // já estava morto
+}
+
+void test_scene_json_roundtrip() {
+    using namespace eng;
+    const Scene s1 = make_default_scene();
+    const std::string t1 = scene_to_json(s1);
+    Scene s2;
+    std::string err;
+    CHECK(scene_from_json(s2, t1, &err));
+    const std::string t2 = scene_to_json(s2);
+    CHECK(t1 == t2);  // byte-idêntico: é o critério do ADR-003
+    CHECK(s2.count() == s1.count());
+    // referência de pai sobrevive ao round-trip
+    bool achou_bola = false;
+    for (std::size_t i = 0; i < s2.capacity(); ++i) {
+        const EntityId id = s2.id_at(i);
+        if (!s2.alive(id) || s2.name(id) != "bola") continue;
+        achou_bola = true;
+        CHECK(s2.parent(id) != kNoEntity);
+        CHECK(s2.name(s2.parent(id)) == "teto");
+        CHECK(s2.sprite(id) != nullptr);
+    }
+    CHECK(achou_bola);
+}
+
+void test_scene_json_tolerancia() {
+    using namespace eng;
+    // cena mínima: sem versão, sem transform, sem sprite -> defaults, não erro
+    Scene s;
+    std::string err;
+    CHECK(scene_from_json(s, R"({"entities":[{"id":1,"name":"so"}]})", &err));
+    CHECK(s.count() == 1);
+    const Transform2D* t = s.transform(1);
+    CHECK(t != nullptr);
+    CHECK_NEAR(t->size.x, 32.0f, 1e-4f);
+    CHECK(s.sprite(1) == nullptr);
+
+    // campo desconhecido é ignorado com aviso, não quebra o carregamento
+    CHECK(scene_from_json(s, R"({"version":1,"zzz":7,"entities":[{"id":1,"bogus":true}]})", &err));
+    CHECK(s.count() == 1);
+
+    // pai resolvido no segundo passo: o filho aparece ANTES do pai no arquivo
+    CHECK(scene_from_json(
+        s, R"({"version":1,"entities":[{"id":1,"name":"filho","parent":2},{"id":2,"name":"pai"}]})",
+        &err));
+    CHECK(s.count() == 2);
+    CHECK(s.parent(1) == 2);
+    CHECK(s.parent(2) == kNoEntity);
+
+    // pai inexistente: avisa e deixa como raiz
+    CHECK(scene_from_json(s, R"({"version":1,"entities":[{"id":1,"name":"x","parent":99}]})", &err));
+    CHECK(s.parent(1) == kNoEntity);
+
+    // JSON quebrado é erro (e não mexe na cena)
+    CHECK(!scene_from_json(s, "{ isso nao e json", &err));
+    CHECK(!err.empty());
+}
+
+void test_editor_estado() {
+    using namespace eng;
+    Editor ed;
+    ed.set_atlas(make_demo_atlas(4, 4, 32));
+    ed.scene_path = "/tmp/opencode/editor-cena-teste.json";
+
+    ed.new_scene();
+    const std::size_t base = ed.scene().count();
+    CHECK(base > 0);
+
+    // nome único mesmo criando várias com o mesmo rótulo
+    const EntityId a = ed.create_entity("caixa");
+    const EntityId b = ed.create_entity("caixa");
+    CHECK(a != b);
+    CHECK(ed.scene().name(a) != ed.scene().name(b));
+    CHECK(ed.scene().count() == base + 2);
+    CHECK(ed.selected() == b);
+
+    // salvar e recarregar do disco: mesma contagem e mesmo texto
+    const std::string antes = scene_to_json(ed.scene());
+    CHECK(ed.save(nullptr));
+    CHECK(ed.load_or_default(ed.scene_path));
+    CHECK(ed.scene().count() == base + 2);
+    CHECK(scene_to_json(ed.scene()) == antes);
+
+    // apagar a selecionada
+    ed.select(a);
+    CHECK(ed.delete_selected());
+    CHECK(ed.scene().count() == base + 1);
+    CHECK(ed.selected() == kNoEntity);
+    CHECK(!ed.delete_selected());  // nada selecionado
+
+    // play-in-editor: começa, roda ticks e para
+    CHECK(!ed.playing());
+    ed.start_play();
+    CHECK(ed.playing());
+    for (int i = 0; i < 120; ++i) ed.tick(1.0f / 60.0f);
+    CHECK(ed.pong().ticks() == 120);
+    CHECK(ed.pong().phase() == PongPhase::Playing);
+    ed.stop_play();
+    CHECK(!ed.playing());
+}
+
 }  // namespace
 
 int main() {
@@ -433,6 +560,10 @@ int main() {
     test_sprite_batch();
     test_null_renderer();
     test_demo_scene();
+    test_scene_basico();
+    test_scene_json_roundtrip();
+    test_scene_json_tolerancia();
+    test_editor_estado();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

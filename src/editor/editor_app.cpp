@@ -1,0 +1,402 @@
+// Editor do M3a: SDL3 + OpenGL 4.6 + Dear ImGui (dock, hierarquia, inspetor, play).
+//
+// Este arquivo é a única parte da engine que conhece ImGui. O estado e as regras estão
+// em editor.cpp (testável); aqui é layout, entrada e ordem de desenho do frame:
+//   1. limpa o framebuffer inteiro;
+//   2. monta a UI do ImGui (e guarda o retângulo do painel "Jogo");
+//   3. desenha o mundo (cena ou Pong) recortado nesse retângulo, por baixo do ImGui;
+//   4. desenha o ImGui por cima.
+//
+// O GL aqui vem por SDL_GL_GetProcAddress, sem header: o backend OpenGL do ImGui usa o
+// mesmo libGL do sistema (ver o bloco ENGINE_IMGUI_SYSTEM_GL em imconfig.h).
+#include "editor/editor.h"
+
+#include <SDL3/SDL.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "core/log.h"
+#include "imgui.h"
+#include "imgui_impl_opengl3.h"
+#include "imgui_impl_sdl3.h"
+#include "render/IRenderer.h"
+#include "render/atlas.h"
+
+namespace eng {
+namespace {
+
+// --- GL por ponteiro (sem header neste TU, para não brigar com o loader do ImGui) ---
+using PFN_Viewport = void (*)(int, int, int, int);
+using PFN_Scissor = void (*)(int, int, int, int);
+using PFN_Enable = void (*)(unsigned int);
+using PFN_Clear = void (*)(unsigned int);
+using PFN_ClearColor = void (*)(float, float, float, float);
+
+struct Gl {
+    PFN_Viewport viewport = nullptr;
+    PFN_Scissor scissor = nullptr;
+    PFN_Enable enable = nullptr;
+    PFN_Enable disable = nullptr;
+    PFN_Clear clear = nullptr;
+    PFN_ClearColor clear_color = nullptr;
+
+    template <typename T>
+    T load(const char* nome) {
+        return reinterpret_cast<T>(SDL_GL_GetProcAddress(nome));
+    }
+
+    bool init() {
+        viewport = load<PFN_Viewport>("glViewport");
+        scissor = load<PFN_Scissor>("glScissor");
+        enable = load<PFN_Enable>("glEnable");
+        disable = load<PFN_Enable>("glDisable");
+        clear = load<PFN_Clear>("glClear");
+        clear_color = load<PFN_ClearColor>("glClearColor");
+        return viewport && scissor && enable && disable && clear && clear_color;
+    }
+};
+constexpr unsigned int kGL_SCISSOR_TEST = 0x0C11;
+constexpr unsigned int kGL_COLOR_BUFFER_BIT = 0x00004000;
+
+struct PainelRect {
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    bool valido() const { return w > 8.0f && h > 8.0f; }
+};
+
+PainelRect g_painel_jogo;
+bool g_quer_sair = false;
+bool g_salvar_pedido = false;
+bool g_novo_pedido = false;
+bool g_toggle_play = false;
+
+void painel_hierarquia(Editor& ed) {
+    ImGui::Begin("Hierarquia");
+    ImGui::TextDisabled("%zu entidades", ed.scene().count());
+    ImGui::Separator();
+    if (ImGui::Button("+ Entidade")) ed.create_entity("entidade");
+    ImGui::SameLine();
+    if (ImGui::Button("Apagar")) ed.delete_selected();
+    ImGui::Separator();
+
+    for (std::size_t i = 0; i < ed.scene().capacity(); ++i) {
+        const EntityId id = ed.scene().id_at(i);
+        if (!ed.scene().alive(id)) continue;
+        const bool tem_sprite = ed.scene().has_sprite(id);
+        const std::string rotulo = "#" + std::to_string(id) + "  " + ed.scene().name(id) +
+                                   (tem_sprite ? "  (sprite)" : "  (vazio)");
+        if (ImGui::Selectable(rotulo.c_str(), ed.selected() == id)) ed.select(id);
+    }
+    ImGui::End();
+}
+
+void painel_inspetor(Editor& ed) {
+    ImGui::Begin("Inspetor");
+    const EntityId id = ed.selected();
+    if (id == kNoEntity || !ed.scene().alive(id)) {
+        ImGui::TextDisabled("selecione uma entidade na hierarquia");
+        ImGui::End();
+        return;
+    }
+
+    char nome[128] = {};
+    std::snprintf(nome, sizeof nome, "%s", ed.scene().name(id).c_str());
+    if (ImGui::InputText("nome", nome, sizeof nome)) ed.scene().set_name(id, nome);
+
+    if (Transform2D* t = ed.scene().transform(id)) {
+        float pos[2] = {t->pos.x, t->pos.y};
+        if (ImGui::DragFloat2("posicao", pos, 1.0f)) {
+            t->pos = Vec2(pos[0], pos[1]);
+        }
+        float tam[2] = {t->size.x, t->size.y};
+        if (ImGui::DragFloat2("tamanho", tam, 1.0f, 1.0f, 4096.0f)) {
+            t->size = Vec2(tam[0], tam[1]);
+        }
+        if (ImGui::DragFloat("rotacao", &t->rot, 0.5f, -360.0f, 360.0f)) {
+            // render ainda não gira (v1): o valor fica guardado e serializado
+        }
+    }
+
+    bool tem_sprite = ed.scene().has_sprite(id);
+    if (ImGui::Checkbox("sprite", &tem_sprite)) {
+        if (tem_sprite) {
+            ed.scene().add_sprite(id);
+        } else {
+            ed.scene().remove_sprite(id);
+        }
+    }
+    if (SpriteComp* sp = ed.scene().sprite(id)) {
+        if (ImGui::SliderInt("tile", &sp->tile, 0, 15)) sp->tile &= 15;
+        ImGui::SliderInt("layer", &sp->layer, 0, 8);
+        float cor[4] = {sp->color.r, sp->color.g, sp->color.b, sp->color.a};
+        if (ImGui::ColorEdit4("cor", cor)) {
+            sp->color = Color{cor[0], cor[1], cor[2], cor[3]};
+        }
+        ImGui::TextDisabled("textura: %u", sp->texture);
+    }
+
+    ImGui::Separator();
+    if (const EntityId pai = ed.scene().parent(id); pai != kNoEntity) {
+        ImGui::TextDisabled("pai: #%u %s", pai, ed.scene().name(pai).c_str());
+    } else {
+        ImGui::TextDisabled("pai: nenhum (raiz)");
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("camera da cena: %.0f, %.0f  zoom %.2f", ed.scene().camera().pos.x,
+                        ed.scene().camera().pos.y, ed.scene().camera().zoom);
+    ImGui::End();
+}
+
+void painel_jogo(Editor& ed) {
+    ImGui::SetNextWindowPos(ImVec2(320, 40), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(760, 680), ImGuiCond_FirstUseEver);
+    // Sem fundo: o mundo é desenhado antes e aparece por baixo do painel.
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+    ImGui::Begin("Jogo", nullptr, ImGuiWindowFlags_NoBackground);
+    const ImVec2 pos = ImGui::GetWindowPos();
+    const ImVec2 tam = ImGui::GetWindowSize();
+    g_painel_jogo = PainelRect{pos.x, pos.y, tam.x, tam.y};
+
+    if (ed.playing()) {
+        ImGui::Text("PLAY  |  %d x %d  |  alvo %d  |  ticks %lld", ed.pong().score_player(),
+                    ed.pong().score_ai(), ed.pong().target_score, ed.pong().ticks());
+    } else {
+        ImGui::Text("EDICAO  |  %zu entidades  |  camera %.0f, %.0f", ed.scene().count(),
+                    ed.camera().position().x, ed.camera().position().y);
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+}
+
+void barra_de_menu(Editor& ed) {
+    if (!ImGui::BeginMainMenuBar()) return;
+    if (ImGui::BeginMenu("Arquivo")) {
+        if (ImGui::MenuItem("Nova cena", "Ctrl+N")) g_novo_pedido = true;
+        if (ImGui::MenuItem("Salvar", "Ctrl+S")) g_salvar_pedido = true;
+        if (ImGui::MenuItem("Sair", "Esc")) g_quer_sair = true;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Play")) {
+        if (ImGui::MenuItem(ed.playing() ? "Parar" : "Play-in-editor", "F5")) g_toggle_play = true;
+        ImGui::EndMenu();
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("| %s%s", ed.scene_path.c_str(), ed.dirty() ? "  (nao salvo)" : "");
+    ImGui::EndMainMenuBar();
+}
+
+void barra_de_status(Editor& ed) {
+    ImGui::SetNextWindowPos(ImVec2(10, 760), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(1380, 80), ImGuiCond_FirstUseEver);
+    ImGui::Begin("Status", nullptr, ImGuiWindowFlags_NoCollapse);
+    ImGui::TextWrapped("%s", ed.status().c_str());
+    ImGui::TextDisabled("setas/AD movem a raquete no play | F5 play/para | Ctrl+S salva | Esc sai");
+    ImGui::End();
+}
+
+}  // namespace
+
+int run_editor(const EditorOptions& opts) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        ENG_ERROR("editor", "SDL_Init falhou: %s", SDL_GetError());
+        return 1;
+    }
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+
+    SDL_Window* janela = SDL_CreateWindow("engine — editor", opts.width, opts.height,
+                                          SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
+    if (!janela) {
+        ENG_ERROR("editor", "SDL_CreateWindow falhou: %s", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+    SDL_GLContext gl_ctx = SDL_GL_CreateContext(janela);
+    if (!gl_ctx) {
+        ENG_ERROR("editor", "contexto GL falhou: %s", SDL_GetError());
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+    SDL_GL_SetSwapInterval(1);
+
+    Gl gl;
+    if (!gl.init()) {
+        ENG_ERROR("editor", "nao consegui carregar as funcoes de GL");
+        SDL_GL_DestroyContext(gl_ctx);
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+
+    IRenderer* renderer = create_gl_renderer();
+    if (!renderer || !renderer->init(opts.width, opts.height)) {
+        ENG_ERROR("editor", "backend de render indisponivel");
+        SDL_GL_DestroyContext(gl_ctx);
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+
+    AtlasImage atlas;
+    const bool do_png = load_atlas_png("assets/atlas.png", atlas, 4, 4);
+    if (!do_png) atlas = make_demo_atlas(4, 4, 32);
+    renderer->create_texture(atlas.width, atlas.height, atlas.rgba.data());
+
+    Editor editor;
+    editor.set_atlas(atlas);
+    editor.load_or_default(opts.scene_path);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    io.IniFilename = "assets/editor_layout.ini";
+    ImGui::StyleColorsDark();
+    ImGui_ImplSDL3_InitForOpenGL(janela, gl_ctx);
+    ImGui_ImplOpenGL3_Init("#version 460");
+    ENG_INFO("editor", "ImGui %s | docking %s | cena %s (%zu entidades)",
+             IMGUI_VERSION, (io.ConfigFlags & ImGuiConfigFlags_DockingEnable) ? "ligado" : "off",
+             opts.scene_path.c_str(), editor.scene().count());
+
+    if (opts.start_play) editor.start_play();
+
+    int frames = 0;
+    long long cobertura = -1;
+    double ultimo = SDL_GetTicks() / 1000.0;
+    bool rodando = true;
+    while (rodando) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            ImGui_ImplSDL3_ProcessEvent(&ev);
+            if (ev.type == SDL_EVENT_QUIT) rodando = false;
+            if (ev.type == SDL_EVENT_KEY_DOWN) {
+                const bool ctrl = (ev.key.mod & SDL_KMOD_CTRL) != 0;
+                if (ev.key.key == SDLK_ESCAPE) rodando = false;
+                if (ev.key.key == SDLK_F5) g_toggle_play = true;
+                if (ev.key.key == SDLK_S && ctrl) g_salvar_pedido = true;
+                if (ev.key.key == SDLK_N && ctrl) g_novo_pedido = true;
+            }
+        }
+
+        const double agora = SDL_GetTicks() / 1000.0;
+        const double dt = agora - ultimo;
+        ultimo = agora;
+
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(janela, &w, &h);
+
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+
+        ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(),
+                                     ImGuiDockNodeFlags_PassthruCentralNode);
+        barra_de_menu(editor);
+        barra_de_status(editor);
+        painel_hierarquia(editor);
+        painel_inspetor(editor);
+        painel_jogo(editor);
+
+        if (g_toggle_play) {
+            g_toggle_play = false;
+            if (editor.playing()) {
+                editor.stop_play();
+            } else {
+                editor.start_play();
+            }
+        }
+        if (g_novo_pedido) {
+            g_novo_pedido = false;
+            editor.new_scene();
+        }
+        if (g_salvar_pedido) {
+            g_salvar_pedido = false;
+            editor.save(nullptr);
+        }
+
+        ImGui::Render();
+
+        // 1) fundo do frame inteiro
+        gl.viewport(0, 0, w, h);
+        gl.clear_color(0.10f, 0.11f, 0.13f, 1.0f);
+        gl.clear(kGL_COLOR_BUFFER_BIT);
+
+        // 2) mundo (cena ou Pong) recortado no painel "Jogo"
+        if (g_painel_jogo.valido()) {
+            const int px = static_cast<int>(g_painel_jogo.x);
+            const int pw = static_cast<int>(g_painel_jogo.w);
+            const int ph = static_cast<int>(g_painel_jogo.h);
+            const int py = h - static_cast<int>(g_painel_jogo.y) - ph;  // GL tem y para cima
+            gl.viewport(px, py, pw, ph);
+            gl.enable(kGL_SCISSOR_TEST);
+            gl.scissor(px, py, pw, ph);
+            editor.draw_world(*renderer, static_cast<float>(pw), static_cast<float>(ph));
+
+            if (opts.probe && (opts.frames <= 0 || frames == opts.frames - 1)) {
+                // Prova de que o mundo foi para a tela: pixels diferentes do clear.
+                const std::size_t total = static_cast<std::size_t>(pw) * ph * 4;
+                std::vector<std::uint8_t> px_buf(total, 0);
+                if (renderer->read_region(px, py, pw, ph, px_buf.data())) {
+                    cobertura = 0;
+                    for (std::size_t i = 0; i < total; i += 4) {
+                        if (px_buf[i] + px_buf[i + 1] + px_buf[i + 2] > 24) ++cobertura;
+                    }
+                    ENG_INFO("editor", "painel do jogo: %dx%d, %lld px desenhados", pw, ph,
+                             cobertura);
+                }
+            }
+            gl.disable(kGL_SCISSOR_TEST);
+            gl.viewport(0, 0, w, h);
+        }
+
+        // 3) ImGui por cima
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        SDL_GL_SwapWindow(janela);
+
+        if (editor.playing()) {
+            editor.tick(dt > 0.0 && dt < 0.25 ? static_cast<float>(dt) : 1.0f / 60.0f);
+            if (opts.play_ticks > 0 && editor.pong().ticks() >= opts.play_ticks) {
+                editor.stop_play();
+                ENG_INFO("editor", "play parou no tick %lld (limite %d)", editor.pong().ticks(),
+                         opts.play_ticks);
+            }
+        }
+
+        ++frames;
+        if (opts.frames > 0 && frames >= opts.frames) rodando = false;
+    }
+
+    if (opts.save_and_exit) {
+        std::string err;
+        if (!editor.save(&err)) ENG_ERROR("editor", "salvar no fim falhou: %s", err.c_str());
+    }
+
+    ENG_INFO("editor",
+             "fim: %d frames | %zu entidades | play %s | %lld ticks de jogo | placar %d x %d | "
+             "cobertura %lld | %zu chamadas no ultimo frame",
+             frames, editor.scene().count(), editor.playing() ? "ligado" : "parado",
+             editor.pong().ticks(), editor.pong().score_player(), editor.pong().score_ai(),
+             cobertura, renderer->stats().draw_calls);
+    std::printf("editor: %zu entidades | cena %s | placar %d x %d | frames %d\n",
+                editor.scene().count(), editor.scene_path.c_str(), editor.pong().score_player(),
+                editor.pong().score_ai(), frames);
+
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    renderer->shutdown();
+    delete renderer;
+    SDL_GL_DestroyContext(gl_ctx);
+    SDL_DestroyWindow(janela);
+    SDL_Quit();
+    return 0;
+}
+
+}  // namespace eng

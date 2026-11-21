@@ -1,6 +1,6 @@
 # engine (nome provisório)
 
-Engine de jogo própria em C++20. Escopo em `30-Projetos/jogos/plano-engine-propria.md` (vault FelipeBrain); checklist do M1 em [`docs/M1.md`](docs/M1.md).
+Engine de jogo própria em C++20. Escopo em `30-Projetos/jogos/plano-engine-propria.md` (vault FelipeBrain); checklist por marco em [`docs/M1.md`](docs/M1.md), [`docs/M2.md`](docs/M2.md) e [`docs/M3.md`](docs/M3.md).
 
 ## Estado em 21/11/2026
 
@@ -58,6 +58,18 @@ Windows: Visual Studio 2022 + vcpkg (`sdl3`, `glm`). **A janela só é verificá
 
 | **Jogo (Pong) na janela** | **1 chamada**, **16,72 ms**/frame, 237 sprites |
 | Partida completa headless | 5 pontos em **5.049 ticks**, 1 chamada/frame |
+
+## Editor (M3a)
+
+```sh
+./build/engine editor                                # dock, hierarquia, inspetor, play (F5), salvar (Ctrl+S)
+./build/engine editor --frames 300 --play --probe    # verificacao automatica do play-in-editor
+```
+
+Medido em 21/11: **168/168** testes; cena de 6 entidades salva em `2230` bytes e recarregada
+igual (JSON byte-identico no teste); play-in-editor com **300 ticks e 1 chamada** de desenho
+por frame; painel do jogo 100% coberto (516.800 px de 760x680). ImGui 1.93.1 (docking)
+vendorizado em `third_party/imgui`.
 
 ## Estrutura
 
