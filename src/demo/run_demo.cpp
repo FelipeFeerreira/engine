@@ -269,15 +269,16 @@ int run_demo(const DemoOptions& opts) {
                 capturar = false;
             }
         }
+        // end_frame() é quem submete o lote 2D, então a captura tem de vir depois dele.
+        n_hud++;
+        profiler.set_render_ms(m1 - m0);
+        r->end_frame();
         if (capturar) {
             capturar_png(*r, opts.width, opts.height, opts.screenshot);
             ENG_INFO("demo", "captura gravada em %s (%dx%d)", opts.screenshot.c_str(),
                      opts.width, opts.height);
             rodando = false;
         }
-        n_hud++;
-        profiler.set_render_ms(m1 - m0);
-        r->end_frame();
         if (opts.finish) r->finish();
         if (opts.windowed) {
             r->blit_target(0, 0, opts.width, opts.height);
