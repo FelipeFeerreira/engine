@@ -60,6 +60,11 @@ O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas 
 | `logs/engine.log` | log com categoria e timestamp |
 | `logs/crash.log` | backtrace quando algo aborta |
 
+![Demo 3D rodando](docs/img/demo.gif)
+
+GIF de 31,7 s gerado pelo próprio render (529 quadros, 480x270, 2,9 MB) — sem gravador de
+tela. Devlog com a decisão de cada marco: [`docs/DEVLOG.md`](docs/DEVLOG.md).
+
 ## Editor
 
 ```sh

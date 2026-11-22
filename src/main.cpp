@@ -38,6 +38,9 @@ struct Args {
     bool bench = false;
     bool demo = false;
     std::string screenshot;
+    std::string screenshot_seq;
+    std::string gif_path;
+    int gif_fps = 15;
     int shot = 0;
     bool demo_finish = false;
     int demo_w = 1280;
@@ -93,6 +96,13 @@ Args parse_args(int argc, char** argv) {
             a.demo = true;
         } else if (std::strcmp(t, "--screenshot") == 0 && i + 1 < argc) {
             a.screenshot = argv[++i];
+        } else if (std::strcmp(t, "--screenshot-seq") == 0 && i + 1 < argc) {
+            a.screenshot_seq = argv[++i];
+        } else if (std::strcmp(t, "--gif") == 0 && i + 1 < argc) {
+            a.gif_path = argv[++i];
+        } else if (std::strcmp(t, "--fps") == 0 && i + 1 < argc) {
+            a.gif_fps = std::atoi(argv[++i]);
+            if (a.gif_fps <= 0) a.gif_fps = 15;
         } else if (std::strcmp(t, "--shot") == 0 && i + 1 < argc) {
             const std::string modo = argv[++i];
             if (modo == "intro") a.shot = 1;
@@ -119,7 +129,7 @@ Args parse_args(int argc, char** argv) {
             a.editor_3d = true;
         } else if (std::strcmp(t, "--size") == 0 && i + 1 < argc) {
             int lw = 0, lh = 0;
-            if (std::sscanf(argv[++i], "%dx%d", &lw, &lh) == 2 && lw > 320 && lh > 240) {
+            if (std::sscanf(argv[++i], "%dx%d", &lw, &lh) == 2 && lw >= 160 && lh >= 90) {
                 a.editor_w = lw;
                 a.editor_h = lh;
                 a.bench_w = lw;
@@ -203,6 +213,14 @@ int main(int argc, char** argv) {
         o.finish = !o.windowed || args.demo_finish;
         o.screenshot = args.screenshot;
         o.shot = args.shot;
+        o.seq_prefixo = args.screenshot_seq;
+        o.gif = args.gif_path;
+        o.gif_fps = args.gif_fps;
+        o.frames = args.editor_frames;
+        if (!o.seq_prefixo.empty() || !o.gif.empty()) {
+            o.ticks = args.game_ticks > 0 ? args.game_ticks : 100000;
+            o.to_end = true;
+        }
         const int rc = eng::run_demo(o);
         eng::log_close();
         return rc;

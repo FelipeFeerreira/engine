@@ -16,6 +16,10 @@ struct DemoOptions {
     bool finish = false;         // glFinish por frame (mede GPU de verdade)
     std::string screenshot;      // caminho do PNG (vazio = não captura)
     int shot = 0;                // 0 = último frame, 1 = intro, 2 = meio (3/6), 3 = fim
+    std::string seq_prefixo;     // grava N PNG seguidos (prefixo-0001.png ...)
+    std::string gif;             // grava GIF animado direto do render
+    int gif_fps = 15;            // quadros por segundo do GIF
+    int frames = 0;              // quantos quadros gravar (0 = até o fim)
 };
 
 int run_demo(const DemoOptions& opts);

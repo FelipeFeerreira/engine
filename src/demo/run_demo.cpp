@@ -10,6 +10,8 @@
 #include "render/IRenderer.h"
 #include "render/camera3d.h"
 #include "render/capture.h"
+#include "render/gif.h"
+#include "render/png.h"
 #include "render/font.h"
 #include "render/gltf.h"
 #include "render/image.h"
@@ -107,6 +109,17 @@ int run_demo(const DemoOptions& opts) {
 
     enum class Estado { Intro, Jogando, Fim };
     Estado estado = (opts.windowed || opts.shot == 1) ? Estado::Intro : Estado::Jogando;
+
+    // Gravação: GIF animado ou sequência de PNG, direto do render (sem gravador de tela).
+    GifWriter gif;
+    const bool gravando = !opts.gif.empty() || !opts.seq_prefixo.empty();
+    if (!opts.gif.empty()) {
+        if (!gif.abrir(opts.gif, opts.width, opts.height, opts.gif_fps)) {
+            ENG_ERROR("demo", "nao consegui abrir o GIF %s", opts.gif.c_str());
+        }
+    }
+    int gravados = 0;
+    std::vector<std::uint8_t> pixels;
     double tempo_jogo = 0.0;
 
     Camera3D cam;
@@ -126,6 +139,7 @@ int run_demo(const DemoOptions& opts) {
     const long long teto = opts.to_end ? 60LL * 300 : opts.ticks;
     int frames = 0;
     long long ticks = 0;
+    int frames_fim_contador_ = 0;
     bool rodando = true;
     while (rodando) {
         SDL_Event ev;
@@ -273,6 +287,19 @@ int run_demo(const DemoOptions& opts) {
         n_hud++;
         profiler.set_render_ms(m1 - m0);
         r->end_frame();
+        // Sequência de PNG / GIF: DEPOIS do end_frame, que é quem submete o lote 2D do HUD.
+        if (gravando && ler_rgba(*r, opts.width, opts.height, pixels)) {
+            if (gif.aberto()) {
+                gif.quadro(pixels.data());
+            } else {
+                char nome[512];
+                std::snprintf(nome, sizeof nome, "%s%04d.png", opts.seq_prefixo.c_str(),
+                              gravados + 1);
+                write_png(nome, opts.width, opts.height, pixels.data());
+            }
+            ++gravados;
+            if (opts.frames > 0 && gravados >= opts.frames) rodando = false;
+        }
         if (capturar) {
             capturar_png(*r, opts.width, opts.height, opts.screenshot);
             ENG_INFO("demo", "captura gravada em %s (%dx%d)", opts.screenshot.c_str(),
@@ -291,14 +318,27 @@ int run_demo(const DemoOptions& opts) {
         ++frames;
 
         if (estado == Estado::Jogando && mundo.terminou()) {
-            if (opts.windowed || opts.shot == 3) {
+            if (opts.windowed || opts.shot == 3 || gravando) {
                 estado = Estado::Fim;  // mostra o resultado e espera Enter
             } else {
                 rodando = false;       // headless: imprime e sai, como antes
             }
         }
+        if (gravando && estado == Estado::Fim && gravados > 0 &&
+            ++frames_fim_contador_ > 30) {
+            rodando = false;  // já mostrou a tela de fim por 1 s: encerra
+        }
         if (!opts.windowed && ticks >= teto) rodando = false;
         (void)t0;
+    }
+
+    if (gif.aberto()) {
+        gif.fechar();
+        std::printf("gif: %d quadros, %ld bytes (%s)\n", gif.quadros(), gif.bytes(),
+                    opts.gif.c_str());
+    }
+    if (!opts.seq_prefixo.empty()) {
+        std::printf("sequencia: %d PNG em %s*.png\n", gravados, opts.seq_prefixo.c_str());
     }
 
     const double avg = profiler.avg_frame_ms();

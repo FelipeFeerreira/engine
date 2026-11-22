@@ -1,0 +1,99 @@
+# Devlog — small 3D engine in C++20
+
+Milestone log, one section per milestone. Every number here was produced by a command in
+this repository on the machine described at the bottom; the command is quoted next to it.
+
+## What it is
+
+A game engine written from scratch: SDL3 for windowing and input, OpenGL 4.6 Core for
+rendering (2D sprite batch and 3D meshes with a directional shadow map), Dear ImGui for the
+editor, JSON for scenes, and a minimal glTF 2.0 loader. Two things run on it: a Pong and a
+3D collect-the-cubes demo. No engine, font, model or library was downloaded — glm,
+stb_image, ImGui and nlohmann/json are vendored in `third_party/`.
+
+## M1 — platform (12–16 h budget, done in ~1 day of work)
+
+Windowing behind an `IPlatform` interface (headless and SDL3 backends), fixed 60 Hz timestep
+with a step cap, logging with categories, assert/crash handler with backtrace, arena
+allocator, action-based input with a file map, and a profiler writing one CSV row per frame.
+Decision: fixed timestep with a cap of 5 steps, so a 3 s stall produces 5 steps and 175
+dropped instead of a death spiral (`./build/engine_tests`, case `test_loop_cap`).
+
+## M2 — renderer 2D
+
+`IRenderer` seam (GL 4.6 and a null backend), sprite batch sorted by layer/texture, PNG
+atlas through stb_image, 2D camera, vertex rotation on the CPU. Decision: no OpenGL types
+above the backend file, so a Vulkan backend stays additive.
+Measured: 10k sprites in **1 draw call, 4.47 ms/frame** against **10,000 calls, 70.87 ms**
+with `--naive`, same 776,216 px (`./build/engine window sprites 10000 60`, and `--naive`).
+
+## M3 — editor
+
+Docking UI, hierarchy, inspector, scene as JSON with `version` (save → load → save is
+byte-identical), translate/rotate/scale gizmo with grid snap, undo/redo as 64 JSON snapshots,
+multi-select, hot reload of scene and atlas, play-in-editor. The game viewport runs in an FBO
+at 1280x720 and is blitted with a 16:9 letterbox.
+Decision: undo stores whole-scene snapshots instead of invertible commands — one drag is one
+`Ctrl+Z`, and no per-widget inverse code to maintain.
+Measured: same scene 1280x720 → box **716x403** (1.7767) and 1600x900 → **896x504** (1.7778)
+(`./build/engine editor --size 1280x720 --frames 90 --probe`).
+
+## M4 — 3D
+
+Camera 3D with orbit, mesh with VAO/VBO, forward shading (one directional light + ambient),
+depth test, then a 1024x1024 shadow map with PCF 3x3, then instancing, per-object material
+with alpha and back-to-front ordering, and a glTF loader that grew to several meshes and
+primitives, external `.bin`, node hierarchy and textures.
+Measured: shadow A/B on the same pixels — **768 px darkened, 0 brightened**, max drop 423
+levels (`./build/engine_gl_tests`); 1080p with 200 objects = **400 draw calls, 5.25 ms/frame
+(190 fps)**, shadow off = 200 calls, 2.09 ms (`./build/engine bench 200 --frames 40`, and
+`--no-shadow`).
+
+## M5 — asset pipeline and text
+
+glTF hierarchy (`translation + quaternion + scale` composed to the root), `TEXCOORD_0`,
+`baseColorFactor` × `baseColorTexture`. The hierarchy sample puts the child origin at
+**(1.7321, 0, −1.0)** and lands on screen at 70x56 px in (168,62) against 168.5..238.0
+expected from projecting the corners. Text is a 5x7 bitmap font embedded in code, with a
+48x48 atlas generated at runtime.
+Measured: two lines of HUD in **1 draw call, 21 sprites**, and HUD cost **0.008 ms/frame**
+(`./build/engine_gl_tests`, `./build/engine demo --headless 20000 --to-end`).
+
+## M6 — the playable demo
+
+Level with a floor, five obstacle boxes and six collectibles, player with AABB collision and
+level bounds, camera following with a damped target, HUD (collected/total, time, controls),
+title and end screens, and a deterministic bot for headless runs. Screenshots are written by
+the engine itself: a PNG encoder (stored deflate, no zlib headers on this machine) and a GIF
+encoder (GIF89a, own LZW, fixed 3-3-2 palette).
+Measured: bot collects **6 of 6 in 499 ticks (8.3 s)**; demo **15 draw calls, 3.31 ms/frame
+(302 fps) at 1280x720** and **5.20 ms (192 fps) at 1920x1080**, offscreen with `glFinish`
+(`./build/engine demo --headless 20000 --to-end`, `--size 1920x1080`).
+
+The animation [`img/demo.gif`](img/demo.gif) is 480x270, **529 frames at 6/100 s each =
+31.7 s, 3.084.102 bytes**, written by the engine's own GIF89a encoder (own LZW, fixed 3-3-2
+palette) from the rendered frames — no screen recorder
+(`./build/engine demo --headless 300 --to-end --size 480x270 --gif docs/img/demo.gif --fps 15`).
+
+## Suites
+
+| Suite | Count | Command |
+|---|---|---|
+| Logic (no GPU) | **507** | `./build/engine_tests` |
+| GL (FBO + `glReadPixels`) | **132** | `./build/engine_gl_tests` |
+
+## What is not there, and why
+
+| Not there | Why |
+|---|---|
+| Skinning, animation, morph targets | Out of the milestone budget; the loader rejects them with a message instead of drawing wrong. |
+| Full PBR | Only `baseColorFactor` × `baseColorTexture`; metallic/roughness, normal map and emissive would need a material system and more shader variants. |
+| Cascaded shadows, more than one light | One directional light with PCF 3x3 was the agreed scope; cascades are a project of their own. |
+| Transparency per triangle | Objects are sorted, triangles are not; per-triangle sorting needs a different render path. |
+| Physics beyond AABB | The demo is a plane game: no gravity, no jump, no rotating obstacles. |
+| Audio | Deferred by the team; nothing in the engine plays sound yet. |
+| Font scaling and accents | A 5x7 ASCII bitmap; accents would need a bigger glyph set and a real text layout. |
+| Window presentation timing | 1080p numbers are offscreen (`glFinish`); this Wayland desktop cannot automate windowed presentation or screen recording. |
+| GitHub remote | The repository is local; publishing is the owner's decision, not a technical gap. |
+
+Machine: Ubuntu 26.04, Intel UHD 630 (integrated), Mesa 26.0.8, g++ 15.2.0, `RelWithDebInfo`.

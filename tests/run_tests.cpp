@@ -18,6 +18,7 @@
 #include <cstdio>
 #include "demo/demo.h"
 #include "render/font.h"
+#include "render/gif.h"
 #include "editor/undo.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
@@ -1523,6 +1524,62 @@ void test_fonte() {
     CHECK(f.largura("COLETADOS 0/6", 26.0f) > f.largura("COLETADOS 6", 26.0f));
 }
 
+// ---- M5/1: encoder GIF (quantização e arquivo) -------------------------------
+
+void test_gif() {
+    using namespace eng;
+    // 3-3-2: 8 níveis de R e G, 4 de B
+    CHECK(quantizar_332(255, 255, 255) == 255);
+    CHECK(quantizar_332(0, 0, 0) == 0);
+    CHECK(quantizar_332(255, 0, 0) == ((7 << 5)));
+    CHECK(quantizar_332(0, 255, 0) == ((7 << 2)));
+    CHECK(quantizar_332(0, 0, 255) == 3);
+    // a tabela reconstrói a cor do índice (com erro de quantização conhecido)
+    std::uint8_t r = 0, g = 0, b = 0;
+    cor_da_entrada_332(quantizar_332(255, 255, 255), r, g, b);
+    CHECK(r == 255 && g == 255 && b == 255);
+    cor_da_entrada_332(0, r, g, b);
+    CHECK(r == 0 && g == 0 && b == 0);
+
+    // arquivo de verdade: 2 quadros 8x6, cabeçalho GIF89a e trailer 0x3B
+    const std::string caminho = "/tmp/opencode/teste-gif.gif";
+    GifWriter w;
+    CHECK(w.abrir(caminho, 8, 6, 10));
+    std::vector<std::uint8_t> quadro(8 * 6 * 4);
+    for (int i = 0; i < 8 * 6; ++i) {
+        quadro[i * 4 + 0] = 200;
+        quadro[i * 4 + 1] = 30;
+        quadro[i * 4 + 2] = 30;
+        quadro[i * 4 + 3] = 255;
+    }
+    CHECK(w.quadro(quadro.data()));
+    for (int i = 0; i < 8 * 6; ++i) {  // segundo quadro: outra cor
+        quadro[i * 4 + 0] = 30;
+        quadro[i * 4 + 1] = 30;
+        quadro[i * 4 + 2] = 200;
+    }
+    CHECK(w.quadro(quadro.data()));
+    CHECK(w.quadros() == 2);
+    CHECK(w.fechar());
+
+    std::FILE* f = std::fopen(caminho.c_str(), "rb");
+    CHECK(f != nullptr);
+    if (f) {
+        std::uint8_t cabecalho[6] = {};
+        const std::size_t lidos = std::fread(cabecalho, 1, 6, f);
+        CHECK(lidos == 6);
+        CHECK(std::memcmp(cabecalho, "GIF89a", 6) == 0);
+        std::fseek(f, -1, SEEK_END);
+        int ultimo = std::fgetc(f);
+        CHECK(ultimo == 0x3B);  // trailer
+        std::fseek(f, 0, SEEK_END);
+        const long tamanho = std::ftell(f);
+        CHECK(tamanho > 800);   // 768 da tabela de cores + descritores + dados
+        std::fclose(f);
+        std::printf("  gif: 2 quadros 8x6, arquivo de %ld bytes\n", tamanho);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1565,6 +1622,7 @@ int main() {
     test_gltf_textura();
     test_demo_mundo();
     test_fonte();
+    test_gif();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
