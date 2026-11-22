@@ -75,6 +75,77 @@ MeshData make_smooth_cube_mesh(float half) {
     return m;
 }
 
+MeshData make_quad_mesh(float half) {
+    const float h = half > 0.0f ? half : 1.0f;
+    MeshData m;
+    const float p[4][3] = {{-h, -h, 0.0f}, {h, -h, 0.0f}, {h, h, 0.0f}, {-h, h, 0.0f}};
+    const float uv[4][2] = {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}};
+    for (int i = 0; i < 4; ++i) {
+        m.vertices.push_back(p[i][0]);
+        m.vertices.push_back(p[i][1]);
+        m.vertices.push_back(p[i][2]);
+        m.vertices.push_back(0.0f);
+        m.vertices.push_back(0.0f);
+        m.vertices.push_back(1.0f);
+        m.uvs.push_back(uv[i][0]);
+        m.uvs.push_back(uv[i][1]);
+    }
+    m.indices = {0, 1, 2, 2, 3, 0};
+    calcular_tangentes(m);
+    return m;
+}
+
+void calcular_tangentes(MeshData& mesh) {
+    const std::size_t n = mesh.vertex_count();
+    if (!mesh.tem_uv() || n == 0) {
+        mesh.tangents.clear();
+        return;
+    }
+    std::vector<Vec3> tan(n, Vec3(0.0f));
+    std::vector<Vec3> bit(n, Vec3(0.0f));
+    for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        const std::uint32_t i0 = mesh.indices[t], i1 = mesh.indices[t + 1],
+                            i2 = mesh.indices[t + 2];
+        if (i0 >= n || i1 >= n || i2 >= n) continue;
+        const Vec3 p0(mesh.vertices[i0 * 6], mesh.vertices[i0 * 6 + 1], mesh.vertices[i0 * 6 + 2]);
+        const Vec3 p1(mesh.vertices[i1 * 6], mesh.vertices[i1 * 6 + 1], mesh.vertices[i1 * 6 + 2]);
+        const Vec3 p2(mesh.vertices[i2 * 6], mesh.vertices[i2 * 6 + 1], mesh.vertices[i2 * 6 + 2]);
+        const Vec2 u0(mesh.uvs[i0 * 2], mesh.uvs[i0 * 2 + 1]);
+        const Vec2 u1(mesh.uvs[i1 * 2], mesh.uvs[i1 * 2 + 1]);
+        const Vec2 u2(mesh.uvs[i2 * 2], mesh.uvs[i2 * 2 + 1]);
+        const Vec3 e1 = p1 - p0;
+        const Vec3 e2 = p2 - p0;
+        const Vec2 d1 = u1 - u0;
+        const Vec2 d2 = u2 - u0;
+        const float det = d1.x * d2.y - d2.x * d1.y;
+        if (std::fabs(det) < 1e-9f) continue;
+        const float r = 1.0f / det;
+        const Vec3 tu = (e1 * d2.y - e2 * d1.y) * r;
+        const Vec3 tb = (e2 * d1.x - e1 * d2.x) * r;
+        for (const std::uint32_t idx : {i0, i1, i2}) {
+            tan[idx] += tu;
+            bit[idx] += tb;
+        }
+    }
+    mesh.tangents.assign(n * 4, 0.0f);
+    for (std::size_t i = 0; i < n; ++i) {
+        const Vec3 nrm(mesh.vertices[i * 6 + 3], mesh.vertices[i * 6 + 4],
+                       mesh.vertices[i * 6 + 5]);
+        Vec3 t = tan[i];
+        if (glm::length(t) < 1e-9f) {
+            // fallback: qualquer direção perpendicular à normal
+            t = std::fabs(nrm.y) < 0.9f ? glm::cross(nrm, Vec3(0.0f, 1.0f, 0.0f))
+                                        : glm::cross(nrm, Vec3(1.0f, 0.0f, 0.0f));
+        }
+        t = glm::normalize(t - nrm * glm::dot(nrm, t));
+        const float sinal = glm::dot(glm::cross(nrm, t), bit[i]) < 0.0f ? -1.0f : 1.0f;
+        mesh.tangents[i * 4 + 0] = t.x;
+        mesh.tangents[i * 4 + 1] = t.y;
+        mesh.tangents[i * 4 + 2] = t.z;
+        mesh.tangents[i * 4 + 3] = sinal;
+    }
+}
+
 MeshData make_plane_mesh(float half, float y) {
     const float h = half > 0.0f ? half : 4.0f;
     MeshData m;

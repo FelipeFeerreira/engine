@@ -744,6 +744,141 @@ void test_skin_pixels(eng::IRenderer& r) {
                 t1.largura_conteudo(), t1.altura_conteudo(), mudaram);
 }
 
+
+// M5/3: PBR metallic-roughness conferido contra a conta à mão (GGX + Fresnel), normal map
+// inclinando a normal, e atenuação por roughness.
+namespace {
+// Mesma matemática do shader (GGX + Smith/Schlick + Fresnel de Schlick, single scatter).
+struct PbrEsperadoLocal {
+    float difusa = 0.0f;
+    float especular = 0.0f;
+    float total = 0.0f;
+};
+
+PbrEsperadoLocal calcular_pbr(float metallic, float roughness, eng::Vec3 N, eng::Vec3 L, eng::Vec3 V,
+                         eng::Vec3 base, float ambiente, float luz) {
+    const eng::Vec3 H = glm::normalize(L + V);
+    const float ndl = std::fmax(glm::dot(N, L), 0.0f);
+    const float ndv = std::fmax(glm::dot(N, V), 1e-4f);
+    const float ndh = std::fmax(glm::dot(N, H), 0.0f);
+    const float vdh = std::fmax(glm::dot(V, H), 0.0f);
+    const float r = roughness < 0.03f ? 0.03f : roughness;
+    const float a = r * r;
+    const float a2 = a * a;
+    const float denom = ndh * ndh * (a2 - 1.0f) + 1.0f;
+    const float D = a2 / (3.14159265f * denom * denom);
+    const float k = (r + 1.0f) * (r + 1.0f) / 8.0f;
+    const float Gv = ndv / (ndv * (1.0f - k) + k);
+    const float Gl = ndl / (ndl * (1.0f - k) + k);
+    const float G = Gv * Gl;
+    const eng::Vec3 F0 = glm::mix(eng::Vec3(0.04f), base, metallic);
+    const eng::Vec3 F = F0 + (eng::Vec3(1.0f) - F0) * std::pow(1.0f - vdh, 5.0f);
+    const eng::Vec3 spec = D * G * F / std::fmax(4.0f * ndv * ndl, 1e-4f);
+    const eng::Vec3 kd = (eng::Vec3(1.0f) - F) * (1.0f - metallic);
+    const eng::Vec3 difuso = kd * base / 3.14159265f;
+    PbrEsperadoLocal out;
+    out.difusa = difuso.x * ndl * luz;
+    out.especular = spec.x * ndl * luz;
+    out.total = (difuso.x + spec.x) * ndl * luz + base.x * ambiente * (1.0f - metallic);
+    return out;
+}
+
+std::uint8_t nivel(float v) {
+    const int i = static_cast<int>(v * 255.0f + 0.5f);
+    return static_cast<std::uint8_t>(i < 0 ? 0 : (i > 255 ? 255 : i));
+}
+}  // namespace
+
+void test_pbr_analitico(eng::IRenderer& r) {
+    const int W = 64, H = 64;
+    const std::uint32_t quad = r.create_mesh(eng::make_quad_mesh(1.0f));
+    CHECK(quad != 0);
+    eng::Camera3D cam;
+    cam.set_perspective(50.0f, 1.0f, 0.1f, 100.0f);
+    cam.orbit(eng::Vec3(0.0f, 0.0f, 0.0f), 5.0f, 0.0f, 0.0f);  // olho em (0,0,5)
+    r.set_shadow_enabled(false);
+    r.set_second_light(0.0f);
+    r.set_light(eng::Vec3(0.0f, 0.0f, -1.0f), eng::Color{1.0f, 1.0f, 1.0f, 1.0f});  // luz do +z
+
+    const auto render_material = [&](float metallic, float roughness,
+                                     const std::vector<std::uint8_t>* normal_rgba) -> std::uint8_t {
+        eng::IRenderer::MaterialDesc d;
+        d.base = eng::Color{1.0f, 1.0f, 1.0f, 1.0f};
+        d.metallic = metallic;
+        d.roughness = roughness;
+        if (normal_rgba) {
+            d.normal_rgba = *normal_rgba;
+            d.normal_w = 1;
+            d.normal_h = 1;
+        }
+        const std::uint32_t mat = r.create_material(d);
+        CHECK(mat != 0);
+        CHECK(r.begin_target(W, H));
+        r.begin_frame();
+        r.clear(eng::kGameClearColor);
+        r.begin_3d(cam);
+        eng::IRenderer::MeshInstance mi;
+        mi.cor = eng::Color{1.0f, 1.0f, 1.0f, 1.0f};
+        mi.material = mat;
+        r.draw_mesh_instanced(quad, &mi, 1);
+        r.end_3d();
+        r.end_frame();
+        std::uint8_t px[4] = {0, 0, 0, 0};
+        CHECK(r.read_region(W / 2, H / 2, 1, 1, px));
+        r.end_target();
+        return px[0];
+    };
+
+    // 1) dois materiais, contra a conta à mão
+    const eng::Vec3 N(0.0f, 0.0f, 1.0f);
+    const eng::Vec3 L(0.0f, 0.0f, 1.0f);   // direção da luz (vem de +z)
+    const eng::Vec3 V(0.0f, 0.0f, 1.0f);   // câmera em +z olhando para -z
+    const eng::Vec3 base(1.0f);
+
+    const PbrEsperadoLocal e1 = calcular_pbr(0.0f, 0.3f, N, L, V, base, 0.22f, 1.0f);
+    const std::uint8_t m1 = render_material(0.0f, 0.3f, nullptr);
+    const std::uint8_t exp1 = nivel(e1.total);
+    std::printf("  PBR metal=0 rough=0,3 | esperado %u (difusa %.4f + especular %.4f) | medido %u"
+                " | diferença %d\n", exp1, e1.difusa, e1.especular, m1,
+                std::abs(static_cast<int>(m1) - static_cast<int>(exp1)));
+    CHECK(std::abs(static_cast<int>(m1) - static_cast<int>(exp1)) <= 3);
+
+    const PbrEsperadoLocal e2 = calcular_pbr(1.0f, 0.8f, N, L, V, base, 0.22f, 1.0f);
+    const std::uint8_t m2 = render_material(1.0f, 0.8f, nullptr);
+    const std::uint8_t exp2 = nivel(e2.total);
+    std::printf("  PBR metal=1 rough=0,8 | esperado %u (difusa %.4f + especular %.4f) | medido %u"
+                " | diferença %d\n", exp2, e2.difusa, e2.especular, m2,
+                std::abs(static_cast<int>(m2) - static_cast<int>(exp2)));
+    CHECK(std::abs(static_cast<int>(m2) - static_cast<int>(exp2)) <= 3);
+    CHECK(m1 > m2 + 50);  // o metal liso é muito mais escuro que o dielétrico polido
+
+    // 2) normal map inclinando 45° (0,707; 0; 0,707) no espaço tangente
+    const std::vector<std::uint8_t> normal45 = {218, 128, 218, 255};
+    const eng::Vec3 N45 = glm::normalize(eng::Vec3(0.70710678f, 0.0f, 0.70710678f));
+    const PbrEsperadoLocal e3 = calcular_pbr(0.0f, 0.3f, N45, L, V, base, 0.22f, 1.0f);
+    const std::uint8_t m3 = render_material(0.0f, 0.3f, &normal45);
+    const std::uint8_t exp3 = nivel(e3.total);
+    std::printf("  PBR normal 45 graus | esperado %u | medido %u | diferença %d\n", exp3, m3,
+                std::abs(static_cast<int>(m3) - static_cast<int>(exp3)));
+    CHECK(std::abs(static_cast<int>(m3) - static_cast<int>(exp3)) <= 4);
+    // e SEM a normal map o mesmo ponto é bem mais claro: o teste pega a falta
+    CHECK(std::abs(static_cast<int>(m3) - static_cast<int>(m1)) > 60);
+
+    // 3) atenuação por roughness: mais rugoso = realce especular menor
+    const std::uint8_t liso = render_material(0.0f, 0.2f, nullptr);
+    const std::uint8_t rugoso = render_material(0.0f, 0.9f, nullptr);
+    const PbrEsperadoLocal e_liso = calcular_pbr(0.0f, 0.2f, N, L, V, base, 0.22f, 1.0f);
+    const PbrEsperadoLocal e_rugoso = calcular_pbr(0.0f, 0.9f, N, L, V, base, 0.22f, 1.0f);
+    std::printf("  roughness: liso 0,2 = %u (especular %.4f) | rugoso 0,9 = %u (especular "
+                "%.4f)\n", liso, e_liso.especular, rugoso, e_rugoso.especular);
+    CHECK(liso > rugoso);
+    CHECK(e_liso.especular > e_rugoso.especular * 3.0f);
+
+    r.set_second_light(0.35f);
+    r.set_light(eng::Vec3(-0.55f, -1.0f, -0.35f), eng::Color{1.0f, 1.0f, 1.0f, 1.0f});
+    r.set_shadow_enabled(true);
+}
+
 }  // namespace
 
 int main() {
@@ -789,6 +924,7 @@ int main() {
     test_m5_hierarquia_e_textura(*r);
     test_hud_pixels(*r);
     test_skin_pixels(*r);
+    test_pbr_analitico(*r);
 
     r->shutdown();
     delete r;

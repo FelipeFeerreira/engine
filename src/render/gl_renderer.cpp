@@ -63,6 +63,7 @@ layout(location = 4) in vec4 iM2;
 layout(location = 5) in vec4 iM3;
 layout(location = 6) in vec4 iCor;
 layout(location = 7) in vec2 aUV;
+layout(location = 8) in vec4 aTangent;
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform int uInstanciado;   // 1 = matriz/cor vêm das instâncias
@@ -71,9 +72,11 @@ out vec3 vNormal;
 out vec3 vMundo;
 out vec4 vCor;
 out vec2 vUV;
+out vec3 vTangent;
 void main() {
     vUV = aUV;
     mat4 M = (uInstanciado == 1) ? mat4(iM0, iM1, iM2, iM3) : uModel;
+    vTangent = mat3(M) * aTangent.xyz;
     vCor = (uInstanciado == 1) ? iCor : uCor;
     vNormal = mat3(M) * aNormal;   // normal em espaço de mundo (escala uniforme)
     vMundo = (M * vec4(aPos, 1.0)).xyz;
@@ -109,8 +112,17 @@ in vec3 vNormal;
 in vec3 vMundo;
 in vec4 vCor;              // material (rgb) + alpha
 in vec2 vUV;
-uniform sampler2D uTex3;   // textura do material (quando existe)
+uniform sampler2D uTex3;   // textura base do material (quando existe)
 uniform int uTemTex;       // 0 = só a cor
+uniform sampler2D uMR;     // metallicRoughness: G = roughness, B = metallic
+uniform sampler2D uNormalTex;
+uniform sampler2D uEmissivoTex;
+uniform int uTemMR, uTemNormal, uTemEmissivo;
+uniform int uUsaPBR;
+uniform float uMetallic, uRoughness, uNormalScale;
+uniform vec3 uEmissivo;
+uniform vec3 uCamPos;
+in vec3 vTangent;
 uniform vec3 uLuzDir;      // direção em que a luz viaja
 uniform vec3 uLuzCor;      // cor da luz principal
 uniform vec3 uLuz2Dir;     // segunda luz direcional (sem sombra)
@@ -141,15 +153,71 @@ float fator_sombra() {
 }
 
 void main() {
-    vec3 n = normalize(vNormal);
-    float ndl = max(dot(n, -normalize(uLuzDir)), 0.0);        // luz 1 (com sombra)
-    float sombra = fator_sombra();
-    float ndl2 = max(dot(n, -normalize(uLuz2Dir)), 0.0);      // luz 2 (sem sombra)
-    float luz = uAmbiente + (1.0 - uAmbiente) * ndl * sombra + uLuz2 * ndl2;
-    // Material: cor base x textura (se o material tiver imagem e o mesh tiver UV).
+    // Cor base (fator x textura) e normal (com normal map no espaço tangente).
     vec3 base = vCor.rgb;
     if (uTemTex == 1) base *= texture(uTex3, vUV).rgb;
-    oCor = vec4(base * luz * uLuzCor, vCor.a);                // material: cor + alpha
+    vec3 N = normalize(vNormal);
+    if (uUsaPBR == 1 && uTemNormal == 1) {
+        vec3 tn = texture(uNormalTex, vUV).xyz * 2.0 - 1.0;
+        tn.xy *= uNormalScale;
+        vec3 T = normalize(vTangent);
+        T = normalize(T - N * dot(N, T));
+        vec3 B = normalize(cross(N, T));
+        N = normalize(mat3(T, B, N) * normalize(tn));
+    }
+
+    float rough = uRoughness;
+    float metal = uMetallic;
+    if (uUsaPBR == 1 && uTemMR == 1) {
+        vec3 mr = texture(uMR, vUV).rgb;
+        rough *= mr.g;
+        metal *= mr.b;
+    }
+    rough = clamp(rough, 0.03, 1.0);
+    metal = clamp(metal, 0.0, 1.0);
+
+    vec3 L = -normalize(uLuzDir);
+    vec3 V = normalize(uCamPos - vMundo);
+    vec3 H = normalize(L + V);
+    float ndl = max(dot(N, L), 0.0);
+    float ndv = max(dot(N, V), 1e-4);
+    float ndh = max(dot(N, H), 0.0);
+    float vdh = max(dot(V, H), 0.0);
+    float sombra = fator_sombra();
+
+    float luz_total;
+    vec3 cor_luz;
+    if (uUsaPBR == 1) {
+        // GGX (Trowbridge-Reitz) + Smith/Schlick + Fresnel de Schlick; single-scatter.
+        float a = rough * rough;
+        float a2 = a * a;
+        float denom = ndh * ndh * (a2 - 1.0) + 1.0;
+        float D = a2 / (3.14159265 * denom * denom);
+        float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+        float Gv = ndv / (ndv * (1.0 - k) + k);
+        float Gl = ndl / (ndl * (1.0 - k) + k);
+        float G = Gv * Gl;
+        vec3 F0 = mix(vec3(0.04), base, metal);
+        vec3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
+        vec3 spec = D * G * F / max(4.0 * ndv * ndl, 1e-4);
+        vec3 kd = (1.0 - F) * (1.0 - metal);
+        vec3 difuso = kd * base / 3.14159265;
+        vec3 contrib = (difuso + spec) * uLuzCor * ndl * sombra;
+        // ambiente simples (sem IBL): só o difuso
+        contrib += base * uAmbiente * (1.0 - metal);
+        // segunda luz direcional (sem sombra), difusa
+        vec3 L2 = -normalize(uLuz2Dir);
+        float ndl2 = max(dot(N, L2), 0.0);
+        contrib += base * ndl2 * uLuz2;
+        if (uTemEmissivo == 1) contrib += texture(uEmissivoTex, vUV).rgb * uEmissivo;
+        else contrib += uEmissivo;
+        oCor = vec4(contrib, vCor.a);
+        return;
+    }
+
+    float ndl2 = max(dot(N, -normalize(uLuz2Dir)), 0.0);      // caminho simples (como antes)
+    float luz = uAmbiente + (1.0 - uAmbiente) * ndl * sombra + uLuz2 * ndl2;
+    oCor = vec4(base * luz * uLuzCor, vCor.a);
 }
 )GLSL";
 
@@ -263,6 +331,18 @@ public:
             u3_luzcor_ = glGetUniformLocation(program3d_, "uLuzCor");
             u3_tex3_ = glGetUniformLocation(program3d_, "uTex3");
             u3_temtex_ = glGetUniformLocation(program3d_, "uTemTex");
+            u3_usepbr_ = glGetUniformLocation(program3d_, "uUsaPBR");
+            u3_metal_ = glGetUniformLocation(program3d_, "uMetallic");
+            u3_rough_ = glGetUniformLocation(program3d_, "uRoughness");
+            u3_nscale_ = glGetUniformLocation(program3d_, "uNormalScale");
+            u3_emissivo_ = glGetUniformLocation(program3d_, "uEmissivo");
+            u3_mr_ = glGetUniformLocation(program3d_, "uMR");
+            u3_norm_ = glGetUniformLocation(program3d_, "uNormalTex");
+            u3_emitex_ = glGetUniformLocation(program3d_, "uEmissivoTex");
+            u3_temmr_ = glGetUniformLocation(program3d_, "uTemMR");
+            u3_temnorm_ = glGetUniformLocation(program3d_, "uTemNormal");
+            u3_tememit_ = glGetUniformLocation(program3d_, "uTemEmissivo");
+            u3_campos_ = glGetUniformLocation(program3d_, "uCamPos");
             u3_cor4_ = glGetUniformLocation(program3d_, "uCor");
             u3_inst_ = glGetUniformLocation(program3d_, "uInstanciado");
         }
@@ -327,6 +407,13 @@ public:
         }
         textures_.clear();
         if (atlas_tex_) glDeleteTextures(1, &atlas_tex_);
+        for (auto& kv : materiais_) {
+            GLuint texs[4] = {kv.second.base, kv.second.mr, kv.second.normal, kv.second.emissivo};
+            for (const GLuint t : texs) {
+                if (t) glDeleteTextures(1, &t);
+            }
+        }
+        materiais_.clear();
         for (auto& kv : meshes_) {
             if (kv.second.vao) glDeleteVertexArrays(1, &kv.second.vao);
             if (kv.second.vao_inst) glDeleteVertexArrays(1, &kv.second.vao_inst);
@@ -495,6 +582,36 @@ public:
         h = target_h_;
     }
 
+    std::uint32_t create_material(const MaterialDesc& d) override {
+        auto subir = [&](const std::vector<std::uint8_t>& rgba, int w, int h) -> GLuint {
+            if (rgba.empty() || w <= 0 || h <= 0) return 0;
+            GLuint t = 0;
+            glCreateTextures(GL_TEXTURE_2D, 1, &t);
+            glTextureStorage2D(t, 1, GL_RGBA8, w, h);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTextureSubImage2D(t, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+            glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTextureParameteri(t, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTextureParameteri(t, GL_TEXTURE_WRAP_T, GL_REPEAT);
+            return t;
+        };
+        MaterialGpu m;
+        m.base = subir(d.base_rgba, d.base_w, d.base_h);
+        m.mr = subir(d.mr_rgba, d.mr_w, d.mr_h);
+        m.normal = subir(d.normal_rgba, d.normal_w, d.normal_h);
+        m.emissivo = subir(d.emissivo_rgba, d.emissivo_w, d.emissivo_h);
+        m.metallic = d.metallic;
+        m.roughness = d.roughness;
+        m.normal_scale = d.normal_scale;
+        m.emissivo_cor = d.emissivo;
+        const std::uint32_t id = next_material_++;
+        materiais_[id] = m;
+        ENG_INFO("render", "material %u: metal %.2f rough %.2f | mapas base=%u mr=%u normal=%u "
+                 "emissivo=%u", id, d.metallic, d.roughness, m.base, m.mr, m.normal, m.emissivo);
+        return id;
+    }
+
     std::uint32_t create_mesh(const MeshData& mesh) override {
         if (!mesh.valido()) {
             ENG_ERROR("render", "mesh invalido (vertices=%zu indices=%zu)", mesh.vertices.size(),
@@ -504,20 +621,32 @@ public:
         MeshGpu g;
         g.index_count = static_cast<GLsizei>(mesh.indices.size());
         g.tem_uv = mesh.tem_uv();
+        g.tem_tangente = mesh.tem_tangente();
         // Com UV o vértice vira pos(3) + normal(3) + uv(2) = 32 B; sem UV, 24 B.
         std::vector<float> vbo;
         const std::size_t n_vert = mesh.vertex_count();
-        if (g.tem_uv) {
-            vbo.resize(n_vert * 8);
+        const int por_vertice = 6 + (g.tem_uv ? 2 : 0) + (g.tem_tangente ? 4 : 0);
+        if (por_vertice > 6) {
+            vbo.resize(n_vert * static_cast<std::size_t>(por_vertice));
             for (std::size_t i = 0; i < n_vert; ++i) {
-                for (int c = 0; c < 6; ++c) vbo[i * 8 + c] = mesh.vertices[i * 6 + c];
-                vbo[i * 8 + 6] = mesh.uvs[i * 2 + 0];
-                vbo[i * 8 + 7] = mesh.uvs[i * 2 + 1];
+                float* d = &vbo[i * static_cast<std::size_t>(por_vertice)];
+                for (int c = 0; c < 6; ++c) d[c] = mesh.vertices[i * 6 + c];
+                int o = 6;
+                if (g.tem_uv) {
+                    d[o++] = mesh.uvs[i * 2 + 0];
+                    d[o++] = mesh.uvs[i * 2 + 1];
+                }
+                if (g.tem_tangente) {
+                    d[o++] = mesh.tangents[i * 4 + 0];
+                    d[o++] = mesh.tangents[i * 4 + 1];
+                    d[o++] = mesh.tangents[i * 4 + 2];
+                    d[o++] = mesh.tangents[i * 4 + 3];
+                }
             }
         } else {
             vbo = mesh.vertices;
         }
-        g.stride = g.tem_uv ? 8 * 4 : kMeshStrideBytes;
+        g.stride = por_vertice * 4;
         g.vertex_count = n_vert;
         glCreateBuffers(1, &g.vbo);
         // DYNAMIC_STORAGE: o skin reescreve estes vértices todo frame (update_mesh).
@@ -529,7 +658,7 @@ public:
                              mesh.indices.data(), 0);
         // VAO "simples": só posição e normal.
         glCreateVertexArrays(1, &g.vao);
-        glVertexArrayVertexBuffer(g.vao, 0, g.vbo, 0, g.tem_uv ? 8 * 4 : kMeshStrideBytes);
+        glVertexArrayVertexBuffer(g.vao, 0, g.vbo, 0, g.stride);
         glVertexArrayElementBuffer(g.vao, g.ebo);
         glEnableVertexArrayAttrib(g.vao, 0);
         glVertexArrayAttribFormat(g.vao, 0, 3, GL_FLOAT, GL_FALSE, 0);
@@ -542,6 +671,11 @@ public:
             glVertexArrayAttribFormat(g.vao, 7, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float));
             glVertexArrayAttribBinding(g.vao, 7, 0);
         }
+        if (g.tem_tangente) {
+            glEnableVertexArrayAttrib(g.vao, 8);
+            glVertexArrayAttribFormat(g.vao, 8, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float));
+            glVertexArrayAttribBinding(g.vao, 8, 0);
+        }
 
         // VAO de instância: mesma geometria + matriz e cor por instância (divisor 1).
         glCreateBuffers(1, &g.inst_vbo);
@@ -550,7 +684,7 @@ public:
                           static_cast<GLsizeiptr>(g.inst_capacity * kInstanceBytes), nullptr,
                           GL_DYNAMIC_DRAW);
         glCreateVertexArrays(1, &g.vao_inst);
-        glVertexArrayVertexBuffer(g.vao_inst, 0, g.vbo, 0, g.tem_uv ? 8 * 4 : kMeshStrideBytes);
+        glVertexArrayVertexBuffer(g.vao_inst, 0, g.vbo, 0, g.stride);
         glVertexArrayElementBuffer(g.vao_inst, g.ebo);
         glEnableVertexArrayAttrib(g.vao_inst, 0);
         glVertexArrayAttribFormat(g.vao_inst, 0, 3, GL_FLOAT, GL_FALSE, 0);
@@ -562,6 +696,11 @@ public:
             glEnableVertexArrayAttrib(g.vao_inst, 7);
             glVertexArrayAttribFormat(g.vao_inst, 7, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float));
             glVertexArrayAttribBinding(g.vao_inst, 7, 0);
+        }
+        if (g.tem_tangente) {
+            glEnableVertexArrayAttrib(g.vao_inst, 8);
+            glVertexArrayAttribFormat(g.vao_inst, 8, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float));
+            glVertexArrayAttribBinding(g.vao_inst, 8, 0);
         }
         glVertexArrayVertexBuffer(g.vao_inst, 1, g.inst_vbo, 0, kInstanceBytes);
         for (int i = 0; i < 4; ++i) {  // matriz 4x4 em 4 atributos
@@ -593,12 +732,23 @@ public:
             return false;
         }
         std::vector<float> vbo;
-        if (g.tem_uv) {
-            vbo.resize(mesh.vertex_count() * 8);
+        const int por_vertice = g.stride / 4;
+        if (por_vertice > 6) {
+            vbo.resize(mesh.vertex_count() * static_cast<std::size_t>(por_vertice));
             for (std::size_t i = 0; i < mesh.vertex_count(); ++i) {
-                for (int c = 0; c < 6; ++c) vbo[i * 8 + c] = mesh.vertices[i * 6 + c];
-                vbo[i * 8 + 6] = mesh.uvs[i * 2 + 0];
-                vbo[i * 8 + 7] = mesh.uvs[i * 2 + 1];
+                float* d = &vbo[i * static_cast<std::size_t>(por_vertice)];
+                for (int c = 0; c < 6; ++c) d[c] = mesh.vertices[i * 6 + c];
+                int o = 6;
+                if (g.tem_uv && mesh.tem_uv()) {
+                    d[o++] = mesh.uvs[i * 2 + 0];
+                    d[o++] = mesh.uvs[i * 2 + 1];
+                }
+                if (g.tem_tangente && mesh.tem_tangente()) {
+                    d[o++] = mesh.tangents[i * 4 + 0];
+                    d[o++] = mesh.tangents[i * 4 + 1];
+                    d[o++] = mesh.tangents[i * 4 + 2];
+                    d[o++] = mesh.tangents[i * 4 + 3];
+                }
             }
         } else {
             vbo = mesh.vertices;
@@ -753,6 +903,12 @@ private:
     }
 
 private:
+    struct MaterialGpu {
+        GLuint base = 0, mr = 0, normal = 0, emissivo = 0;
+        float metallic = 0.0f, roughness = 0.6f, normal_scale = 1.0f;
+        Color emissivo_cor{0.0f, 0.0f, 0.0f, 1.0f};
+    };
+
     struct MeshGpu {
         GLuint vao = 0;
         GLuint vao_inst = 0;
@@ -762,6 +918,7 @@ private:
         std::size_t inst_capacity = 0;
         GLsizei index_count = 0;
         bool tem_uv = false;
+        bool tem_tangente = false;
         int stride = 0;
         std::size_t vertex_count = 0;
     };
@@ -816,12 +973,44 @@ private:
 
     void enviar_instancias(MeshGpu& g, const std::vector<MeshInstance>& inst, bool sombra) {
         const TextureId tex = inst.empty() ? kTextureDefault : inst[0].textura;
+        const std::uint32_t mat_id = inst.empty() ? 0u : inst[0].material;
         if (!sombra && program3d_) {
             const bool usar = g.tem_uv && tex != kTextureDefault;
             glUniform1i(u3_temtex_, usar ? 1 : 0);
             if (usar) {
                 glBindTextureUnit(2, gl_texture_for(tex));
                 glUniform1i(u3_tex3_, 2);
+            }
+            const auto it = materiais_.find(mat_id);
+            if (mat_id != 0 && it != materiais_.end()) {
+                const MaterialGpu& m = it->second;
+                glUniform1i(u3_usepbr_, 1);
+                glUniform1f(u3_metal_, m.metallic);
+                glUniform1f(u3_rough_, m.roughness);
+                glUniform1f(u3_nscale_, m.normal_scale);
+                glUniform3f(u3_emissivo_, m.emissivo_cor.r, m.emissivo_cor.g, m.emissivo_cor.b);
+                glUniform1i(u3_temmr_, m.mr != 0 ? 1 : 0);
+                glUniform1i(u3_temnorm_, m.normal != 0 ? 1 : 0);
+                glUniform1i(u3_tememit_, m.emissivo != 0 ? 1 : 0);
+                if (m.mr) {
+                    glBindTextureUnit(3, m.mr);
+                    glUniform1i(u3_mr_, 3);
+                }
+                if (m.normal) {
+                    glBindTextureUnit(4, m.normal);
+                    glUniform1i(u3_norm_, 4);
+                }
+                if (m.emissivo) {
+                    glBindTextureUnit(5, m.emissivo);
+                    glUniform1i(u3_emitex_, 5);
+                }
+                if (m.base && g.tem_uv) {
+                    glBindTextureUnit(2, m.base);
+                    glUniform1i(u3_tex3_, 2);
+                    glUniform1i(u3_temtex_, 1);
+                }
+            } else {
+                glUniform1i(u3_usepbr_, 0);
             }
         }
         if (inst.size() > g.inst_capacity) {
@@ -890,6 +1079,8 @@ private:
         glUniformMatrix4fv(u3_lightvp_, 1, GL_FALSE, &light_vp_[0][0]);
         glUniform3f(u3_luz_, luz_dir_.x, luz_dir_.y, luz_dir_.z);
         glUniform3f(u3_luzcor_, luz_cor_.r, luz_cor_.g, luz_cor_.b);
+        const Vec3 olho = cam3d_.eye();
+        glUniform3f(u3_campos_, olho.x, olho.y, olho.z);
         glUniform3f(u3_luz2dir_, 0.35f, -0.5f, -1.0f);  // segunda luz, da frente
         glUniform1f(u3_luz2_, luz2_);
         glUniform1f(u3_amb_, 0.22f);
@@ -957,6 +1148,18 @@ private:
     GLint u3_luzcor_ = -1;
     GLint u3_tex3_ = -1;
     GLint u3_temtex_ = -1;
+    GLint u3_usepbr_ = -1;
+    GLint u3_metal_ = -1;
+    GLint u3_rough_ = -1;
+    GLint u3_nscale_ = -1;
+    GLint u3_emissivo_ = -1;
+    GLint u3_mr_ = -1;
+    GLint u3_norm_ = -1;
+    GLint u3_emitex_ = -1;
+    GLint u3_temmr_ = -1;
+    GLint u3_temnorm_ = -1;
+    GLint u3_tememit_ = -1;
+    GLint u3_campos_ = -1;
     GLint u3_cor4_ = -1;
     GLint u3_inst_ = -1;
     GLint us_inst_ = -1;
@@ -978,6 +1181,8 @@ private:
     std::uint32_t next_mesh_ = 1;
     Camera3D cam3d_;
     std::unordered_map<std::uint32_t, MeshGpu> meshes_;
+    std::unordered_map<std::uint32_t, MaterialGpu> materiais_;
+    std::uint32_t next_material_ = 1;
     std::unordered_map<TextureId, GLuint> textures_;
     GLuint target_fbo_ = 0;
     GLuint target_tex_ = 0;

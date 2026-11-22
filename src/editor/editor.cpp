@@ -415,6 +415,7 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
                     mi.model = m;
                     mi.cor = parte.cor;
                     mi.textura = parte.textura;
+                    mi.material = parte.material;
                     r.draw_mesh_instanced(parte.mesh, &mi, 1);
                 }
             }

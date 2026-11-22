@@ -40,6 +40,7 @@ struct GltfPrimitiva {
     // Skin: 4 juntas e 4 pesos por vértice (vazio = mesh estático).
     std::vector<std::int32_t> joints;     // 4 por vértice
     std::vector<float> pesos;             // 4 por vértice, soma 1
+    int mat_index = -1;                   // índice em GltfCena::materiais
     bool tem_skin() const {
         return !joints.empty() && !pesos.empty() &&
                joints.size() == mesh.vertex_count() * 4 && pesos.size() == joints.size();
@@ -69,6 +70,25 @@ struct GltfLightInfo {
     Vec3 direcao{-0.55f, -1.0f, -0.35f};
     Color cor{1.0f, 1.0f, 1.0f, 1.0f};
     float intensidade = 1.0f;
+};
+
+// Material PBR metallic-roughness (texturas como bytes crus; a engine decodifica).
+struct GltfMaterial {
+    std::string nome;
+    Color base{1.0f, 1.0f, 1.0f, 1.0f};
+    std::vector<std::uint8_t> base_img;      // baseColorTexture
+    float metallic = 1.0f;                   // metallicFactor
+    float roughness = 1.0f;                  // roughnessFactor
+    std::vector<std::uint8_t> mr_img;        // metallicRoughnessTexture (G=rough, B=metal)
+    std::vector<std::uint8_t> normal_img;    // normalTexture
+    float normal_scale = 1.0f;
+    Color emissivo{0.0f, 0.0f, 0.0f, 1.0f};
+    std::vector<std::uint8_t> emissivo_img;
+    float occlusion = 1.0f;                  // KHR_materials_occlusion
+    bool pbr() const {
+        return !mr_img.empty() || !normal_img.empty() || !emissivo_img.empty() ||
+               metallic < 0.999f || roughness < 0.999f;
+    }
 };
 
 // Skin do glTF: juntas (índice de nó) e a matriz inversa da pose de repouso.
@@ -126,6 +146,7 @@ struct GltfCena {
     GltfLightInfo luz;
     std::vector<GltfNoBase> nos_base;     // TODOS os nós, com TRS e hierarquia
     std::vector<int> raizes;
+    std::vector<GltfMaterial> materiais;
     std::vector<GltfSkin> skins;
     std::vector<GltfAnimacao> animacoes;
     int primitivas_total = 0;

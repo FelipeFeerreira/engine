@@ -61,11 +61,34 @@ public:
     virtual void end_3d() {}
 
     // Material + instâncias: cor por objeto (sem textura) e alpha < 1 = transparente.
+    // Material PBR: fatores + imagens RGBA já decodificadas (a engine sobe as texturas).
+    struct MaterialDesc {
+        Color base{1.0f, 1.0f, 1.0f, 1.0f};
+        float metallic = 0.0f;
+        float roughness = 0.6f;
+        Color emissivo{0.0f, 0.0f, 0.0f, 1.0f};
+        float normal_scale = 1.0f;
+        std::vector<std::uint8_t> base_rgba;
+        int base_w = 0, base_h = 0;
+        std::vector<std::uint8_t> mr_rgba;
+        int mr_w = 0, mr_h = 0;
+        std::vector<std::uint8_t> normal_rgba;
+        int normal_w = 0, normal_h = 0;
+        std::vector<std::uint8_t> emissivo_rgba;
+        int emissivo_w = 0, emissivo_h = 0;
+    };
+    // 0 = sem material (usa cor/textura simples). create_material cria as texturas.
+    virtual std::uint32_t create_material(const MaterialDesc& desc) {
+        (void)desc;
+        return 0;
+    }
+
     struct MeshInstance {
         Mat4 model{1.0f};
         Color cor{};
         float alpha = 1.0f;
         TextureId textura = kTextureDefault;  // 0 = sem textura (só a cor do material)
+        std::uint32_t material = 0;           // 0 = caminho simples; != 0 = PBR
     };
     // N instâncias do MESMO mesh em 1 chamada de desenho. Se alguma tiver alpha < 1,
     // elas entram na lista transparente (ordenada de trás para frente no end_3d).

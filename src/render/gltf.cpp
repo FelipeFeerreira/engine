@@ -492,6 +492,79 @@ GltfCena load_gltf(const std::string& path) {
         }
     }
 
+    // Materiais PBR completos (fatores + texturas como bytes crus).
+    if (doc.contains("materials") && doc["materials"].is_array()) {
+        const auto carregar_img = [&](int tex_index, std::vector<std::uint8_t>& destino,
+                                      std::string& erro) -> bool {
+            if (tex_index < 0 || tex_index >= static_cast<int>(fontes_textura.size())) return true;
+            const int img = fontes_textura[static_cast<std::size_t>(tex_index)];
+            if (img < 0 || img >= static_cast<int>(imagens_textura.size())) return true;
+            const auto& par = imagens_textura[static_cast<std::size_t>(img)];
+            if (par.second.empty()) {
+                erro = "imagem da textura nao carregou: " + par.first;
+                return false;
+            }
+            destino = par.second;
+            return true;
+        };
+        for (const auto& m : doc["materials"]) {
+            GltfMaterial mat;
+            mat.nome = m.value("name", std::string("material"));
+            const oj pbr = m.contains("pbrMetallicRoughness") ? m["pbrMetallicRoughness"]
+                                                              : oj::object();
+            if (pbr.contains("baseColorFactor") && pbr["baseColorFactor"].is_array() &&
+                pbr["baseColorFactor"].size() >= 3) {
+                const auto& f = pbr["baseColorFactor"];
+                mat.base = Color{f[0].get<float>(), f[1].get<float>(), f[2].get<float>(),
+                                 f.size() >= 4 ? f[3].get<float>() : 1.0f};
+            }
+            mat.metallic = pbr.value("metallicFactor", 1.0f);
+            mat.roughness = pbr.value("roughnessFactor", 1.0f);
+            std::string erro_img;
+            if (pbr.contains("baseColorTexture") && pbr["baseColorTexture"].contains("index")) {
+                if (!carregar_img(pbr["baseColorTexture"]["index"].get<int>(), mat.base_img,
+                                  erro_img)) {
+                    cena.erro = erro_img;
+                    return cena;
+                }
+            }
+            if (pbr.contains("metallicRoughnessTexture") &&
+                pbr["metallicRoughnessTexture"].contains("index")) {
+                if (!carregar_img(pbr["metallicRoughnessTexture"]["index"].get<int>(), mat.mr_img,
+                                  erro_img)) {
+                    cena.erro = erro_img;
+                    return cena;
+                }
+            }
+            if (m.contains("normalTexture") && m["normalTexture"].contains("index")) {
+                if (!carregar_img(m["normalTexture"]["index"].get<int>(), mat.normal_img,
+                                  erro_img)) {
+                    cena.erro = erro_img;
+                    return cena;
+                }
+                mat.normal_scale = m["normalTexture"].value("scale", 1.0f);
+            }
+            if (m.contains("emissiveFactor") && m["emissiveFactor"].is_array() &&
+                m["emissiveFactor"].size() >= 3) {
+                mat.emissivo = Color{m["emissiveFactor"][0].get<float>(),
+                                     m["emissiveFactor"][1].get<float>(),
+                                     m["emissiveFactor"][2].get<float>(), 1.0f};
+            }
+            if (m.contains("emissiveTexture") && m["emissiveTexture"].contains("index")) {
+                if (!carregar_img(m["emissiveTexture"]["index"].get<int>(), mat.emissivo_img,
+                                  erro_img)) {
+                    cena.erro = erro_img;
+                    return cena;
+                }
+            }
+            if (m.contains("extensions") && m["extensions"].contains("KHR_materials_occlusion")) {
+                const auto& oc = m["extensions"]["KHR_materials_occlusion"];
+                mat.occlusion = oc.value("strength", 1.0f);
+            }
+            cena.materiais.push_back(std::move(mat));
+        }
+    }
+
     // Todos os meshes e todas as primitivas.
     bool alguma_normal_gerada = false;
     bool alguma_mode_ignorada = false;
@@ -579,6 +652,15 @@ GltfCena load_gltf(const std::string& path) {
                     return cena;
                 }
             }
+            if (attrs.contains("TANGENT")) {
+                std::vector<float> tan;
+                if (!ler_floats(doc, buffers, doc["accessors"][attrs["TANGENT"].get<int>()], 4,
+                                tan, erro)) {
+                    cena.erro = "TANGENT (" + gm.nome + "): " + erro;
+                    return cena;
+                }
+                if (tan.size() == n * 4) gp.mesh.tangents = std::move(tan);
+            }
             if (attrs.contains("TEXCOORD_0")) {
                 std::vector<float> uv;
                 if (!ler_floats(doc, buffers, doc["accessors"][attrs["TEXCOORD_0"].get<int>()], 2,
@@ -598,18 +680,26 @@ GltfCena load_gltf(const std::string& path) {
                 gp.mesh.vertices[i * 6 + 5] = nor[i * 3 + 2];
             }
             gp.mesh.indices = std::move(idx);
+            if (!gp.mesh.tem_tangente() && gp.mesh.tem_uv()) {
+                // glTF sem TANGENT: calculo pela UV (documentado no docs/M5.md)
+                calcular_tangentes(gp.mesh);
+            }
             if (!gp.mesh.valido()) {
                 cena.erro = "mesh invalido em '" + gm.nome + "' (indice fora do intervalo)";
                 return cena;
             }
             if (prim.contains("material") && prim["material"].is_number()) {
                 const std::size_t mat = prim["material"].get<std::size_t>();
-                if (mat < cores_material.size()) {
-                    gp.cor = cores_material[mat];
-                    gp.material = nomes_material[mat];
+                if (mat < cena.materiais.size()) {
+                    gp.cor = cena.materiais[mat].base;
+                    gp.material = cena.materiais[mat].nome;
+                    gp.mat_index = static_cast<int>(mat);
                 }
                 // Textura do material: baseColorTexture -> textures[i].source -> images[j]
-                if (mat < materiais_textura.size() && materiais_textura[mat] >= 0) {
+                if (mat < cena.materiais.size() && !cena.materiais[mat].base_img.empty()) {
+                    gp.imagem = cena.materiais[mat].base_img;
+                    gp.imagem_uri = cena.materiais[mat].nome;
+                } else if (mat < materiais_textura.size() && materiais_textura[mat] >= 0) {
                     const int tex = materiais_textura[mat];
                     if (tex < static_cast<int>(fontes_textura.size())) {
                         const int img = fontes_textura[static_cast<std::size_t>(tex)];

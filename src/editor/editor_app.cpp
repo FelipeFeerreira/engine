@@ -324,7 +324,7 @@ int run_editor(const EditorOptions& opts) {
 
     // Modelo de glTF (M4 parte 3): TODOS os meshes e primitivas, com a cor do arquivo,
     // a câmera (perspectiva) e a luz direcional quando o arquivo trouxer.
-    const GltfCena cena_gltf = load_gltf("assets/models/dois-meshes.gltf");
+    const GltfCena cena_gltf = load_gltf(opts.modelo);
     std::vector<Editor::ModeloParte> partes;
     std::uint32_t mesh_modelo = 0;
     if (cena_gltf.ok) {
@@ -344,7 +344,41 @@ int run_editor(const EditorOptions& opts) {
                         ENG_ERROR("editor", "textura '%s' nao decodificou", prim.imagem_uri.c_str());
                     }
                 }
-                partes.push_back(Editor::ModeloParte{id, prim.cor, no.mundo, tex});
+                // Material PBR: decodifica as imagens do arquivo e cria no renderer.
+                std::uint32_t mat_id = 0;
+                if (prim.mat_index >= 0 &&
+                    prim.mat_index < static_cast<int>(cena_gltf.materiais.size())) {
+                    const GltfMaterial& gm = cena_gltf.materiais[static_cast<std::size_t>(
+                        prim.mat_index)];
+                    if (gm.pbr()) {
+                        IRenderer::MaterialDesc md;
+                        md.base = gm.base;
+                        md.metallic = gm.metallic;
+                        md.roughness = gm.roughness;
+                        md.emissivo = gm.emissivo;
+                        md.normal_scale = gm.normal_scale;
+                        auto decodificar = [&](const std::vector<std::uint8_t>& bytes, auto& dst,
+                                               int& w, int& h) {
+                            if (bytes.empty()) return;
+                            Image im;
+                            if (decode_image(bytes.data(), bytes.size(), im)) {
+                                dst = im.rgba;
+                                w = im.width;
+                                h = im.height;
+                            }
+                        };
+                        decodificar(gm.base_img, md.base_rgba, md.base_w, md.base_h);
+                        decodificar(gm.mr_img, md.mr_rgba, md.mr_w, md.mr_h);
+                        decodificar(gm.normal_img, md.normal_rgba, md.normal_w, md.normal_h);
+                        decodificar(gm.emissivo_img, md.emissivo_rgba, md.emissivo_w,
+                                    md.emissivo_h);
+                        mat_id = renderer->create_material(md);
+                        ENG_INFO("editor", "material PBR '%s': metal %.2f rough %.2f "
+                                 "normal %s", gm.nome.c_str(), gm.metallic, gm.roughness,
+                                 gm.normal_img.empty() ? "nao" : "sim");
+                    }
+                }
+                partes.push_back(Editor::ModeloParte{id, prim.cor, no.mundo, tex, mat_id});
             }
         }
         if (cena_gltf.camera.presente) {

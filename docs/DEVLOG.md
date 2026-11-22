@@ -70,6 +70,18 @@ Measured: fingertip vertex (2, -0.25) becomes **(1.2500, 1.0000)** at 90° and t
 **without skin** would be (2.0000, -0.2500) (`./build/engine_tests`); silhouette **2.304 px /
 96x24** at rest against **1.752 px / 66x61** at 90°, 2.120 px changed (`./build/engine_gl_tests`).
 
+## M5.3 — PBR and normal maps
+
+`metallicRoughnessTexture` (G roughness, B metallic) and `normalTexture` with tangents: the
+loader reads `TANGENT` when the file has it and otherwise computes tangents from UVs on the
+CPU. Shader is GGX + Smith/Schlick + Schlick Fresnel, single-scatter, one directional light
+plus the diffuse fill, no IBL and no tone mapping.
+Measured against a hand computation of the same math: metal 0 / roughness 0.3 expects **234**
+and renders **234**; metal 1 / roughness 0.8 expects **50** and renders **50**; a 45-degree
+normal map expects **111** and renders **111**; roughness 0.2 gives **255** against **135** for
+0.9 (`./build/engine_gl_tests`). The integration bug that pixel test caught: the new material
+block was not applied, so glTF materials came out white (191,191,191) instead of their colour.
+
 ## M6 — the playable demo
 
 Level with a floor, five obstacle boxes and six collectibles, player with AABB collision and

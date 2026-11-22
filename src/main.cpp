@@ -38,6 +38,7 @@ struct Args {
     bool bench = false;
     bool demo = false;
     std::string screenshot;
+    std::string editor_modelo = "assets/models/dois-meshes.gltf";
     std::string screenshot_seq;
     std::string gif_path;
     int gif_fps = 15;
@@ -96,6 +97,8 @@ Args parse_args(int argc, char** argv) {
             a.demo = true;
         } else if (std::strcmp(t, "--screenshot") == 0 && i + 1 < argc) {
             a.screenshot = argv[++i];
+        } else if (std::strcmp(t, "--modelo") == 0 && i + 1 < argc) {
+            a.editor_modelo = argv[++i];
         } else if (std::strcmp(t, "--screenshot-seq") == 0 && i + 1 < argc) {
             a.screenshot_seq = argv[++i];
         } else if (std::strcmp(t, "--gif") == 0 && i + 1 < argc) {
@@ -255,6 +258,7 @@ int main(int argc, char** argv) {
         opts.view_3d = args.editor_3d;
         opts.scene_path = args.editor_scene;
         opts.screenshot = args.screenshot;
+        opts.modelo = args.editor_modelo;
         opts.width = args.editor_w;
         opts.height = args.editor_h;
         const int rc = eng::run_editor(opts);

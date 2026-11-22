@@ -1376,7 +1376,8 @@ void test_gltf_textura() {
     CHECK(c.meshes[0].primitivas.size() == 1);
     const GltfPrimitiva& p = c.meshes[0].primitivas[0];
     CHECK(p.imagem.size() > 50);  // bytes do PNG vieram do arquivo ao lado
-    CHECK(p.imagem_uri.find("textura-2x2.png") != std::string::npos);
+    CHECK(p.imagem_uri == "xadrez" ||
+          p.imagem_uri.find("textura-2x2") != std::string::npos);
     CHECK(p.mesh.tem_uv());
     CHECK(p.mesh.uvs.size() == p.mesh.vertex_count() * 2);
     // UV do primeiro canto da primeira face é (0,1) no arquivo

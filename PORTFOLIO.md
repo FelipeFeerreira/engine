@@ -12,8 +12,10 @@ bottom. Nothing here is estimated.
 
 | Measurement | Value | Command |
 |---|---|---|
-| Logic suite (no GPU) | **507/507** | `./build/engine_tests` |
-| GL suite (FBO + `glReadPixels`) | **132/132** | `./build/engine_gl_tests` |
+| Logic suite (no GPU) | **557/557** | `./build/engine_tests` |
+| GL suite (FBO + `glReadPixels`) | **166/166** | `./build/engine_gl_tests` |
+| PBR vs hand computation (GGX) | metal 0/rough 0.3: expected **234**, measured **234**; metal 1/rough 0.8: expected **50**, measured **50** | `./build/engine_gl_tests` |
+| Normal map and roughness attenuation | 45-degree normal: expected **111**, measured **111**; roughness 0.2 → **255**, 0.9 → **135** | `./build/engine_gl_tests` |
 | 3D bench, 1920x1080, 200 objects, one draw each | **400 draw calls, 5.247 ms/frame (190 fps)** | `./build/engine bench 200 --frames 40` |
 | Same scene, instanced | **2 draw calls, 2.688 ms/frame** | `./build/engine bench 200 --frames 40 --instanced` |
 | Directional shadow map cost (same bench, shadow off) | 200 calls, **2.088 ms** → shadow ≈ **+3.16 ms** | `./build/engine bench 200 --frames 40 --no-shadow` |
@@ -47,12 +49,16 @@ because this desktop cannot capture the screen.
 | [Title screen](docs/img/demo-inicio.png) — 960x540 | 2.074.363 bytes |
 | [End screen with the score](docs/img/demo-fim.png) — 960x540 | 2.074.363 bytes |
 | [Editor 3D with the textured glTF model](docs/img/editor-3d.png) — 1280x720 | 3.687.468 bytes |
+| [PBR cube (metallic-roughness + normal map)](docs/img/pbr.png) — 1024x640 | 2.622.348 bytes |
 
 The PNG encoder uses uncompressed deflate blocks (valid PNG, larger file) because the
 machine has the zlib runtime but not its development headers.
 
 ## What it does
 
+- **Materials**: glTF PBR metallic-roughness (`baseColorTexture`, `metallicRoughnessTexture`,
+  `normalTexture` with tangents from UVs, `emissiveFactor`), GGX + Smith + Schlick Fresnel,
+  single-scatter, one directional shadow-casting light plus a diffuse fill.
 - **Rendering**: sprite batch with layer/texture sorting, atlas textures, sprite rotation,
   camera 2D; 3D meshes (VAO/VBO), instancing (matrix + colour + texture per instance),
   directional light with a 1024x1024 PCF 3x3 shadow map, per-object material colour and

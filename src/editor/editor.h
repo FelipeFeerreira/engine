@@ -44,6 +44,7 @@ struct EditorOptions {
     int play_ticks = 0;           // >0: para o play depois de N ticks
     std::string scene_path = "assets/scenes/demo.json";
     std::string screenshot;      // captura a janela no último frame (vazio = não)
+    std::string modelo = "assets/models/dois-meshes.gltf";  // cena 3D do editor
     int width = 1400;
     int height = 860;
 };
@@ -87,6 +88,7 @@ public:
         Color cor{1.0f, 1.0f, 1.0f, 1.0f};
         Mat4 mundo{1.0f};                        // transformação composta do nó
         TextureId textura = kTextureDefault;     // textura do material (0 = só cor)
+        std::uint32_t material = 0;              // 0 = caminho simples; != 0 = PBR
     };
     void set_modelo(const std::vector<ModeloParte>& partes) { modelo_ = partes; }
     void set_modelo(std::uint32_t m) {
