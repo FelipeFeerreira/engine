@@ -51,7 +51,7 @@ because this desktop cannot capture the screen.
 | [Title screen](docs/img/demo-inicio.png) — 960x540 | 2.074.363 bytes |
 | [End screen with the score](docs/img/demo-fim.png) — 960x540 | 2.074.363 bytes |
 | [Editor 3D with the textured glTF model](docs/img/editor-3d.png) — 1280x720 | 3.687.468 bytes |
-| [PBR cube (metallic-roughness + normal map)](docs/img/pbr.png) — 1024x640 | 2.622.348 bytes |
+| [PBR cube (metallic-roughness + normal map)](docs/img/pbr.png) — 1280x720 | 3.687.468 bytes |
 | [Demo with gamma and tone mapping](docs/img/demo-tonemap.png) — 960x540 | 2.074.363 bytes |
 
 The PNG encoder uses uncompressed deflate blocks (valid PNG, larger file) because the

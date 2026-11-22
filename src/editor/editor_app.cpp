@@ -616,10 +616,11 @@ int run_editor(const EditorOptions& opts) {
         // 3) ImGui por cima
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
-        // Captura da janela (com os painéis) no último frame do modo automático.
+        // Captura do viewport 3D apresentado (tone mapping + gama), sem os painéis do ImGui.
         if (!opts.screenshot.empty() && opts.frames > 0 && frames == opts.frames - 1) {
-            capturar_png(*renderer, w, h, opts.screenshot);
-            ENG_INFO("editor", "captura gravada em %s (%dx%d)", opts.screenshot.c_str(), w, h);
+            capturar_png(*renderer, kGameW, kGameH, opts.screenshot);
+            ENG_INFO("editor", "captura gravada em %s (%dx%d, pos tone map)", opts.screenshot.c_str(),
+                     kGameW, kGameH);
         }
         SDL_GL_SwapWindow(janela);
 
