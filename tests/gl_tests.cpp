@@ -879,6 +879,79 @@ void test_pbr_analitico(eng::IRenderer& r) {
     r.set_shadow_enabled(true);
 }
 
+
+// M5/4: gama sRGB na saída, tone mapping ACES e a guarda contra gama dupla.
+namespace {
+int esperado_srgb(float linear) {
+    const float c = linear < 0.0f ? 0.0f : (linear > 1.0f ? 1.0f : linear);
+    const float e = c <= 0.0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+    const int i = static_cast<int>(e * 255.0f + 0.5f);
+    return i < 0 ? 0 : (i > 255 ? 255 : i);
+}
+float aces_narkowicz(float x) {
+    const float v = (x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f);
+    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+}  // namespace
+
+void test_gama_e_tonemap(eng::IRenderer& r) {
+    const int W = 64, H = 64;
+    const auto medir = [&](float linear, bool tonemap, float exposicao) -> int {
+        r.set_tonemap(tonemap);
+        r.set_gama(true);
+        CHECK(r.begin_target(W, H));
+        r.begin_frame();
+        r.clear(eng::Color{linear, linear, linear, 1.0f});
+        r.end_frame();
+        CHECK(r.apresentar(exposicao));
+        std::uint8_t px[4] = {0, 0, 0, 0};
+        CHECK(r.ler_apresentado(W / 2, H / 2, 1, 1, px));
+        r.end_target();
+        return px[0];
+    };
+
+    // 1) três valores lineares conhecidos, sem tone mapping, exposição 1
+    struct Caso {
+        float linear;
+        int esperado;  // pela transfer function sRGB exata
+    };
+    const Caso casos[3] = {{0.5f, esperado_srgb(0.5f)},   // 188
+                           {0.18f, esperado_srgb(0.18f)},  // 118
+                           {1.0f, esperado_srgb(1.0f)}};    // 255
+    for (const Caso& c : casos) {
+        const int m = medir(c.linear, false, 1.0f);
+        std::printf("  gama: %.2f linear -> esperado %d | medido %d | diferença %d\n", c.linear,
+                    c.esperado, m, std::abs(m - c.esperado));
+        CHECK(std::abs(m - c.esperado) <= 2);
+    }
+
+    // 2) guarda contra gama dupla: 0,5 linear não pode sair ~219
+    const int m05 = medir(0.5f, false, 1.0f);
+    const int dupla = esperado_srgb(esperado_srgb(0.5) / 255.0f);
+    std::printf("  gama dupla: 0,5 -> %d (correto 188, dupla seria ~%d)\n", m05, dupla);
+    CHECK(std::abs(m05 - 188) <= 2);
+    CHECK(std::abs(m05 - dupla) > 10);
+
+    // 3) tone mapping: 8.0 linear com exposição 0,15 passa de 1,0 antes do tone map
+    const float exposicao = 0.15f;
+    const int sem_tone = medir(8.0f, false, exposicao);   // 8*0,15 = 1,2 -> clamp 1,0
+    const int com_tone = medir(8.0f, true, exposicao);    // ACES(1,2) comprime
+    const int esperado_tone = esperado_srgb(aces_narkowicz(8.0f * exposicao));
+    std::printf("  tone map: 8,0 linear x %.2f -> sem %d (clipa) | com ACES %d | esperado %d\n",
+                exposicao, sem_tone, com_tone, esperado_tone);
+    CHECK(sem_tone == 255);                       // sem tone mapping estoura
+    CHECK(com_tone < 255);                        // com ACES comprime
+    CHECK(std::abs(com_tone - esperado_tone) <= 2);
+    // 2,0 e 8,0 continuam distinguíveis com o tone map (não é só cortar em 255)
+    const int dois = medir(2.0f, true, exposicao);
+    std::printf("  tone map: 2,0 linear -> %d | 8,0 -> %d (distância %d)\n", dois, com_tone,
+                com_tone - dois);
+    CHECK(com_tone > dois + 20);
+
+    r.set_tonemap(true);
+    r.set_gama(true);
+}
+
 }  // namespace
 
 int main() {
@@ -925,6 +998,7 @@ int main() {
     test_hud_pixels(*r);
     test_skin_pixels(*r);
     test_pbr_analitico(*r);
+    test_gama_e_tonemap(*r);
 
     r->shutdown();
     delete r;

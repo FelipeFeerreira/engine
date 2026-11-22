@@ -400,6 +400,7 @@ int run_editor(const EditorOptions& opts) {
         ENG_WARN("editor", "glTF nao carregou: %s", cena_gltf.erro.c_str());
     }
 
+    const float exposicao = 1.0f;
     Editor editor;
     editor.set_atlas(atlas);
     editor.set_meshes(mesh_cubo, mesh_plano);
@@ -572,6 +573,8 @@ int run_editor(const EditorOptions& opts) {
                 renderer->end_target();
             }
             const double t_blit = eng::now_ms();
+            // Apresentação: exposição + tone mapping + gama antes de ir para a janela.
+            renderer->apresentar(exposicao);
             renderer->blit_target(px, py, pw, ph);
             const double t_fim = eng::now_ms();
             const double d_mundo = t_blit - t_mundo;

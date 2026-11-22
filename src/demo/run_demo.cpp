@@ -325,6 +325,7 @@ int run_demo(const DemoOptions& opts) {
         n_hud++;
         profiler.set_render_ms(m1 - m0);
         r->end_frame();
+        r->apresentar(1.0f);  // exposição 1 + ACES + gama sRGB
         // Sequência de PNG / GIF: DEPOIS do end_frame, que é quem submete o lote 2D do HUD.
         if (gravando && ler_rgba(*r, opts.width, opts.height, pixels)) {
             if (gif.aberto()) {

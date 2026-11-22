@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #include "core/log.h"
@@ -16,6 +17,8 @@
 namespace eng {
 
 int run_bench(int objetos, int frames, int largura, int altura, bool instanciado, bool sombra) {
+    const bool sem_apresentar = std::getenv("ENGINE_SEM_APRESENTAR") != nullptr;
+    const float exposicao = 1.0f;
     if (objetos <= 0) objetos = 200;
     if (frames <= 0) frames = 60;
     if (largura <= 0 || altura <= 0) {
@@ -128,6 +131,7 @@ int run_bench(int objetos, int frames, int largura, int altura, bool instanciado
         const double m1 = now_ms();
         profiler.set_render_ms(m1 - m0);
         r->end_frame();
+        if (!sem_apresentar) r->apresentar(exposicao);
         r->finish();  // espera a GPU: o tempo medido inclui o desenho de verdade
         r->end_target();
         chamadas = r->stats().draw_calls;

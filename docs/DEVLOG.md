@@ -82,6 +82,20 @@ normal map expects **111** and renders **111**; roughness 0.2 gives **255** agai
 0.9 (`./build/engine_gl_tests`). The integration bug that pixel test caught: the new material
 block was not applied, so glTF materials came out white (191,191,191) instead of their colour.
 
+## M5.4 — gamma, tone mapping
+
+The working target became **RGBA16F** (linear HDR) and a full-screen present pass applies
+**exposure → ACES (Narkowicz) → exact sRGB transfer**. Colour textures are stored as
+`GL_SRGB8_ALPHA8` (base, emissive) while data textures stay `GL_RGBA8` (metallicRoughness,
+normal).
+Measured: 0.50 linear → **188**, 0.18 → **118**, 1.00 → **255**, all with difference 0 from
+the transfer function; double gamma would give 223 and the test rejects it. 8.0 linear at
+exposure 0.15 clips to **255** without tone mapping and compresses to **236** with ACES while
+2.0 gives **177** (`./build/engine_gl_tests`).
+Cost, measured: the PBR shader alone took the 1080p bench from 3.920 ms to 4.297 ms (**+9.6%**),
+and the present pass costs **+6.5 ms** at 1080p (10.937 ms with it, 4.435 ms with
+`ENGINE_SEM_APRESENTAR=1`) — still 91 fps, but it is the most expensive thing in the frame now.
+
 ## M6 — the playable demo
 
 Level with a floor, five obstacle boxes and six collectibles, player with AABB collision and

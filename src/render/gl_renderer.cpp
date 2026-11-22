@@ -84,6 +84,46 @@ void main() {
 }
 )GLSL";
 
+const char* kPresentVertexSrc = R"GLSL(
+#version 460 core
+out vec2 vUV;
+void main() {
+    // triângulo que cobre a tela (sem VBO)
+    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+    vUV = (p + 1.0) * 0.5;
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+)GLSL";
+
+const char* kPresentFragmentSrc = R"GLSL(
+#version 460 core
+in vec2 vUV;
+uniform sampler2D uLinear;
+uniform float uExposicao;
+uniform int uTonemap;   // 1 = ACES (Narkowicz)
+uniform int uGama;      // 1 = converte para sRGB
+out vec4 oCor;
+
+// Narkowicz 2015 (ACES filmic aproximado)
+vec3 aces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+// Transfer function sRGB exata (linear -> sRGB)
+vec3 para_srgb(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+
+void main() {
+    vec3 c = texture(uLinear, vUV).rgb * uExposicao;
+    if (uTonemap == 1) c = aces(c);
+    c = clamp(c, 0.0, 1.0);
+    if (uGama == 1) c = para_srgb(c);
+    oCor = vec4(c, 1.0);
+}
+)GLSL";
+
 const char* kShadowVertexSrc = R"GLSL(
 #version 460 core
 layout(location = 0) in vec3 aPos;
@@ -387,6 +427,30 @@ public:
                      kShadowSize);
         }
 
+        // Programa de apresentação (tone mapping + gama) e FBO de saída RGBA8.
+        {
+            const GLuint vs = compilar(GL_VERTEX_SHADER, kPresentVertexSrc);
+            const GLuint fs = compilar(GL_FRAGMENT_SHADER, kPresentFragmentSrc);
+            if (!vs || !fs) return false;
+            program_present_ = glCreateProgram();
+            glAttachShader(program_present_, vs);
+            glAttachShader(program_present_, fs);
+            glLinkProgram(program_present_);
+            GLint ok = 0;
+            glGetProgramiv(program_present_, GL_LINK_STATUS, &ok);
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            if (!ok) {
+                ENG_ERROR("render", "programa de apresentacao nao linkou");
+                return false;
+            }
+            up_linear_ = glGetUniformLocation(program_present_, "uLinear");
+            up_exposicao_ = glGetUniformLocation(program_present_, "uExposicao");
+            up_tonemap_ = glGetUniformLocation(program_present_, "uTonemap");
+            up_gama_ = glGetUniformLocation(program_present_, "uGama");
+            glCreateVertexArrays(1, &vao_vazio_);
+        }
+
         glGenQueries(1, &primitives_query_);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -422,6 +486,13 @@ public:
             if (kv.second.inst_vbo) glDeleteBuffers(1, &kv.second.inst_vbo);
         }
         meshes_.clear();
+        if (saida_fbo_) glDeleteFramebuffers(1, &saida_fbo_);
+        if (saida_tex_) glDeleteTextures(1, &saida_tex_);
+        saida_fbo_ = saida_tex_ = 0;
+        if (vao_vazio_) glDeleteVertexArrays(1, &vao_vazio_);
+        vao_vazio_ = 0;
+        if (program_present_) glDeleteProgram(program_present_);
+        program_present_ = 0;
         if (shadow_fbo_) glDeleteFramebuffers(1, &shadow_fbo_);
         if (shadow_tex_) glDeleteTextures(1, &shadow_tex_);
         shadow_fbo_ = shadow_tex_ = 0;
@@ -508,7 +579,9 @@ public:
             if (target_tex_) glDeleteTextures(1, &target_tex_);
             target_fbo_ = target_tex_ = 0;
             glCreateTextures(GL_TEXTURE_2D, 1, &target_tex_);
-            glTextureStorage2D(target_tex_, 1, GL_RGBA8, w, h);
+            // RGBA16F: o render trabalha em linear/HDR (valores acima de 1 existem de fato,
+            // e é isso que o tone mapping comprime depois).
+            glTextureStorage2D(target_tex_, 1, GL_RGBA16F, w, h);
             glTextureParameteri(target_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
             glTextureParameteri(target_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glCreateFramebuffers(1, &target_fbo_);
@@ -534,6 +607,7 @@ public:
         glBindFramebuffer(GL_FRAMEBUFFER, target_fbo_);
         glViewport(0, 0, w, h);
         target_active_ = true;
+        apresentado_ = false;
         return true;
     }
 
@@ -552,7 +626,9 @@ public:
         const int dh = static_cast<int>(std::lround(target_h_ * escala));
         const int dx = x + (w - dw) / 2;
         const int dy = y + (h - dh) / 2;
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, target_fbo_);
+        // Se houve apresentação, o que vai para a janela é a imagem com tone mapping + gama.
+        const GLuint fonte = (apresentado_ && saida_tex_) ? saida_tex_ : target_tex_;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, (apresentado_ && saida_fbo_) ? saida_fbo_ : target_fbo_);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glBlitFramebuffer(0, 0, target_w_, target_h_, dx, dy, dx + dw, dy + dh,
                           GL_COLOR_BUFFER_BIT, GL_LINEAR);
@@ -583,11 +659,12 @@ public:
     }
 
     std::uint32_t create_material(const MaterialDesc& d) override {
-        auto subir = [&](const std::vector<std::uint8_t>& rgba, int w, int h) -> GLuint {
+        auto subir = [&](const std::vector<std::uint8_t>& rgba, int w, int h,
+                         bool srgb = false) -> GLuint {
             if (rgba.empty() || w <= 0 || h <= 0) return 0;
             GLuint t = 0;
             glCreateTextures(GL_TEXTURE_2D, 1, &t);
-            glTextureStorage2D(t, 1, GL_RGBA8, w, h);
+            glTextureStorage2D(t, 1, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, w, h);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glTextureSubImage2D(t, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
             glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -597,10 +674,11 @@ public:
             return t;
         };
         MaterialGpu m;
-        m.base = subir(d.base_rgba, d.base_w, d.base_h);
+        // Cor entra como sRGB (a GPU lineariza na amostragem); dado (MR/normal) entra linear.
+        m.base = subir(d.base_rgba, d.base_w, d.base_h, true);
         m.mr = subir(d.mr_rgba, d.mr_w, d.mr_h);
         m.normal = subir(d.normal_rgba, d.normal_w, d.normal_h);
-        m.emissivo = subir(d.emissivo_rgba, d.emissivo_w, d.emissivo_h);
+        m.emissivo = subir(d.emissivo_rgba, d.emissivo_w, d.emissivo_h, true);
         m.metallic = d.metallic;
         m.roughness = d.roughness;
         m.normal_scale = d.normal_scale;
@@ -812,6 +890,56 @@ public:
         glDepthMask(GL_TRUE);
         glBindVertexArray(0);
     }
+
+    bool apresentar(float exposicao) override {
+        if (!program_present_ || !target_tex_ || target_w_ <= 0) return false;
+        // Cria/redimensiona o alvo de saída RGBA8 no tamanho do alvo linear.
+        if (!saida_fbo_ || saida_w_ != target_w_ || saida_h_ != target_h_) {
+            if (saida_fbo_) glDeleteFramebuffers(1, &saida_fbo_);
+            if (saida_tex_) glDeleteTextures(1, &saida_tex_);
+            saida_fbo_ = saida_tex_ = 0;
+            glCreateTextures(GL_TEXTURE_2D, 1, &saida_tex_);
+            glTextureStorage2D(saida_tex_, 1, GL_RGBA8, target_w_, target_h_);
+            glTextureParameteri(saida_tex_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTextureParameteri(saida_tex_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glCreateFramebuffers(1, &saida_fbo_);
+            glNamedFramebufferTexture(saida_fbo_, GL_COLOR_ATTACHMENT0, saida_tex_, 0);
+            saida_w_ = target_w_;
+            saida_h_ = target_h_;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, saida_fbo_);
+        glViewport(0, 0, saida_w_, saida_h_);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glUseProgram(program_present_);
+        glBindTextureUnit(0, target_tex_);
+        glUniform1i(up_linear_, 0);
+        glUniform1f(up_exposicao_, exposicao > 0.0f ? exposicao : 1.0f);
+        glUniform1i(up_tonemap_, tonemap_ ? 1 : 0);
+        glUniform1i(up_gama_, gama_ ? 1 : 0);
+        glBindVertexArray(vao_vazio_);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindVertexArray(0);
+        apresentado_ = true;
+        // volta para o alvo linear (quem chamou decide o próximo passo)
+        glBindFramebuffer(GL_FRAMEBUFFER, target_fbo_);
+        glViewport(0, 0, target_w_, target_h_);
+        return true;
+    }
+
+    bool ler_apresentado(int x, int y, int w, int h, std::uint8_t* rgba) override {
+        if (!apresentado_ || !saida_fbo_ || !rgba) return false;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, saida_fbo_);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        return true;
+    }
+
+    void set_tonemap(bool ligado) override { tonemap_ = ligado; }
+    void set_gama(bool ligado) override { gama_ = ligado; }
+    bool tonemap_ativo() const { return tonemap_; }
+    bool gama_ativa() const { return gama_; }
 
     bool read_pixel(int x, int y, std::uint8_t rgba[4]) override {
         if (program_ == 0 || !rgba) return false;  // renderer sem init não tem o que ler
@@ -1164,6 +1292,19 @@ private:
     GLint u3_inst_ = -1;
     GLint us_inst_ = -1;
     GLuint depth_rb_ = 0;
+    GLuint program_present_ = 0;
+    GLint up_linear_ = -1;
+    GLint up_exposicao_ = -1;
+    GLint up_tonemap_ = -1;
+    GLint up_gama_ = -1;
+    GLuint vao_vazio_ = 0;
+    GLuint saida_fbo_ = 0;
+    GLuint saida_tex_ = 0;
+    int saida_w_ = 0;
+    int saida_h_ = 0;
+    bool apresentado_ = false;
+    bool tonemap_ = true;
+    bool gama_ = true;
     GLuint program_shadow_ = 0;
     GLint us_model_ = -1;
     GLint us_lightvp_ = -1;

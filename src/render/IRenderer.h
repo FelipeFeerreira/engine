@@ -101,6 +101,20 @@ public:
     }
     // Intensidade da segunda luz direcional (0 = desligada). Padrão do renderer: 0,35.
     virtual void set_second_light(float intensidade) { (void)intensidade; }
+    // Apresentação: aplica exposição + tone mapping (ACES/Narkowicz) + gama sRGB e escreve
+    // no alvo de saída (RGBA8). O FBO de trabalho continua linear/HDR (RGBA16F).
+    // Depois disso, captura e blit usam a imagem apresentada.
+    virtual bool apresentar(float exposicao) {
+        (void)exposicao;
+        return false;
+    }
+    virtual void set_tonemap(bool ligado) { (void)ligado; }
+    virtual void set_gama(bool ligado) { (void)ligado; }
+    // Lê a imagem APRESENTADA (8 bits, pós tone mapping e gama). É o que vai para o PNG.
+    virtual bool ler_apresentado(int x, int y, int w, int h, std::uint8_t* rgba) {
+        (void)x; (void)y; (void)w; (void)h; (void)rgba;
+        return false;
+    }
     // Espera a GPU terminar (usado só pela medição de tempo, não pelo jogo).
     virtual void finish() {}
     // Liga/desliga a consulta da sombra na passada de cor (o A/B do teste por pixel).
