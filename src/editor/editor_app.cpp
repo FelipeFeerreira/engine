@@ -434,6 +434,7 @@ int run_editor(const EditorOptions& opts) {
     int h_px = opts.height;
     double ms_mundo = 0.0, ms_mundo_max = 0.0, ms_blit = 0.0, ms_frame = 0.0;
     double tempo_3d = 0.0;
+    double tempo_boneco = 0.0;  // relogio do personagem (real no interativo)
     long long n_medido = 0;
     double ultimo = SDL_GetTicks() / 1000.0;
     bool rodando = true;
@@ -568,6 +569,11 @@ int run_editor(const EditorOptions& opts) {
             const int pw = static_cast<int>(g_painel_jogo.w * esc);
             const int ph = static_cast<int>(g_painel_jogo.h * esc);
             const int py = h - static_cast<int>(g_painel_jogo.y * esc) - ph;  // GL: y para cima
+            // Relogio do boneco ANTES do desenho (antes ficava depois do draw_world, entao a
+            // animacao nunca saia do frame zero). No modo automatico o tempo e virtual
+            // (frames/60) para a captura ser reproduzivel; no interativo e tempo real.
+            editor.set_boneco_tempo(static_cast<float>(opts.frames > 0 ? frames / 60.0
+                                                                      : tempo_boneco));
             const double t_mundo = eng::now_ms();
             if (renderer->begin_target(kGameW, kGameH)) {
                 editor.draw_world(*renderer, static_cast<float>(kGameW),
@@ -628,6 +634,7 @@ int run_editor(const EditorOptions& opts) {
 
         tempo_3d += dt > 0.0 && dt < 0.25 ? dt : 1.0 / 60.0;
         editor.set_3d_time(static_cast<float>(tempo_3d));
+        tempo_boneco += dt > 0.0 && dt < 0.25 ? dt : 1.0 / 60.0;
         if (editor.playing()) {
             // Teclado de verdade para a raquete (quando o autoplay está desmarcado).
             const bool* teclas = SDL_GetKeyboardState(nullptr);

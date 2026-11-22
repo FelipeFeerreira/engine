@@ -453,8 +453,9 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
                 const MeshData d = boneco_.deformar(prim_boneco_, skin_boneco_, no_boneco_);
                 r.update_mesh(mesh_boneco_, d);
                 IRenderer::MeshInstance mi;
-                mi.model = glm::translate(Mat4(1.0f), Vec3(0.9f, 0.30f, 2.1f)) *
-                           glm::scale(Mat4(1.0f), Vec3(1.5f, 1.5f, 1.5f));
+                // Personagem em area livre da tomada (fora da laje inclinada, que o cobria).
+                mi.model = glm::translate(Mat4(1.0f), Vec3(0.35f, 0.32f, 3.35f)) *
+                           glm::scale(Mat4(1.0f), Vec3(1.35f, 1.35f, 1.35f));
                 mi.cor = Color{0.95f, 0.55f, 0.30f, 1.0f};
                 r.draw_mesh_instanced(mesh_boneco_, &mi, 1);
             }
