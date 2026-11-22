@@ -36,7 +36,10 @@ POS = [
 JOINTS = [(0, 0, 0, 0), (0, 0, 0, 0), (0, 1, 0, 0), (0, 1, 0, 0), (1, 0, 0, 0), (1, 0, 0, 0)]
 WEIGHTS = [(1, 0, 0, 0), (1, 0, 0, 0), (0.5, 0.5, 0, 0), (0.5, 0.5, 0, 0),
            (1, 0, 0, 0), (1, 0, 0, 0)]
-IDX = [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4]
+# Sentido horario visto de +z (a normal declarada e (0,0,1)): a ordem antiga gerava normal
+# geometrica em -z e o back-face culling comia quase toda a fita (o boneco desenhava 0,78
+# unidade em vez de 2,7). Conferido por produto escalar normal-geometrica x declarada.
+IDX = [0, 3, 1, 0, 2, 3, 2, 5, 3, 2, 4, 5]
 
 
 def main():

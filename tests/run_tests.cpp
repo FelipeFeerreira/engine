@@ -1671,6 +1671,35 @@ void test_skin_animacao() {
     std::printf("  skin: t=1 veio (%.4f, %.4f) e sem skin seria (%.4f, %.4f)\n", a.x, a.y, b.x,
                 b.y);
 
+    // Orientacao (M5/6b): a normal geometrica de cada triangulo tem que concordar com a
+    // normal declarada. O gerador antigo tinha o index buffer invertido (normal em -z com a
+    // declarada em +z) e o back-face culling comia quase toda a fita.
+    {
+        const GltfCena geo = load_gltf("assets/models/boneco-skin.gltf");
+        CHECK(geo.meshes.size() == 1);
+        const auto& gprim = geo.meshes[0].primitivas[0];
+        const auto& vs = gprim.mesh.vertices;
+        const auto& is = gprim.mesh.indices;
+        CHECK(is.size() >= 6);
+        int inversos = 0;
+        float menor = 1.0f;
+        for (std::size_t t = 0; t + 2 < is.size(); t += 3) {
+            const auto p0 = Vec3(vs[is[t] * 6 + 0], vs[is[t] * 6 + 1], vs[is[t] * 6 + 2]);
+            const auto p1 = Vec3(vs[is[t + 1] * 6 + 0], vs[is[t + 1] * 6 + 1], vs[is[t + 1] * 6 + 2]);
+            const auto p2 = Vec3(vs[is[t + 2] * 6 + 0], vs[is[t + 2] * 6 + 1], vs[is[t + 2] * 6 + 2]);
+            const Vec3 geo_n = glm::normalize(glm::cross(p1 - p0, p2 - p0));
+            const Vec3 decl_n =
+                glm::normalize(Vec3(vs[is[t] * 6 + 3], vs[is[t] * 6 + 4], vs[is[t] * 6 + 5]));
+            const float d = glm::dot(geo_n, decl_n);
+            menor = d < menor ? d : menor;
+            if (d <= 0.0f) ++inversos;
+        }
+        std::printf("  winding: %d de %zu triangulos invertidos | menor dot = %.3f\n", inversos,
+                    is.size() / 3, menor);
+        CHECK(inversos == 0);   // falhava com o IDX antigo (dot = -0,75)
+        CHECK(menor > 0.2f);
+    }
+
     // loop: t = 2,5 s equivale a 0,5 s
     const Vec3 v_meio = vert(0.5f, 4);
     const Vec3 v_loop = vert(2.5f, 4);
