@@ -185,7 +185,13 @@ Shadow map stays at **2048**: at 400 draw calls in 1080p the medians are 10.69 m
 
 Suites: **557** logic, **208** GL. Demo 6/6 in 499 ticks, Pong 5x0.
 
-Open defect: the skinned character draws **0.78 world units** wide instead of the 2.7 its
-mesh holds (111 px against ~383). The animation clock is fixed and proven (6,219 px change
-between frame 18 and 90), so this is a transform/scale bug, not the clock. Not claimed as
-fixed.
+The skinned character had an inverted index buffer: all four triangles carried a geometric
+normal of **-z** against a declared **+z** (dot -0.75 to -0.25). The generator now emits
+`[0,3,1, 0,2,3, 2,5,3, 2,4,5]`, and a new test fails on the old order (**4 of 4 triangles
+inverted, min dot -1.000**) and passes on the new one (0 of 4, min dot 1.000).
+
+An earlier reading of "0.78 world units instead of 2.7" was wrong: framed on its own the
+character occupies **324x177 px** at 1280x720, which matches its 2.7x1.35 world size in
+that camera; in the showcase shot it is ~91 px wide because the scene camera sits farther
+back. Framing, not scale. Fixing the winding changed **zero pixels** of the rendered
+image, so culling was not what hid the ribbon.
