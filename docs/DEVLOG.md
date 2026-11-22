@@ -59,6 +59,17 @@ expected from projecting the corners. Text is a 5x7 bitmap font embedded in code
 Measured: two lines of HUD in **1 draw call, 21 sprites**, and HUD cost **0.008 ms/frame**
 (`./build/engine_gl_tests`, `./build/engine demo --headless 20000 --to-end`).
 
+## M5.2 — skinning and animation
+
+`skins[]` with joints and inverse bind matrices, `JOINTS_0`/`WEIGHTS_0` (four influences,
+weights normalised at deform time), and `animations[]` with channels/samplers (LINEAR with
+slerp for rotations, STEP), time in seconds, looping on the longest input.
+Decision: deform on the **CPU** — the model is small and the test can compare the result with
+a hand computation; GPU skinning is a declared optimisation.
+Measured: fingertip vertex (2, -0.25) becomes **(1.2500, 1.0000)** at 90° and the same vertex
+**without skin** would be (2.0000, -0.2500) (`./build/engine_tests`); silhouette **2.304 px /
+96x24** at rest against **1.752 px / 66x61** at 90°, 2.120 px changed (`./build/engine_gl_tests`).
+
 ## M6 — the playable demo
 
 Level with a floor, five obstacle boxes and six collectibles, player with AABB collision and

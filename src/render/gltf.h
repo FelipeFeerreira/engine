@@ -12,6 +12,10 @@
 //   - material: `pbrMetallicRoughness.baseColorFactor` (cor; textura é ignorada)
 //   - hierarquia de nós: `children` + translation/rotation(quaternion)/scale (ou
 //     `matrix`), com a matriz do mundo composta pela cadeia até a raiz
+//   - skin: `skins[]` (joints, inverseBindMatrices) e JOINTS_0/WEIGHTS_0 por vértice
+//     (até 4 influências, peso normalizado na hora de deformar)
+//   - animação: `animations[]` com channels (translation/rotation/scale) e samplers
+//     LINEAR e STEP; a primeira animação toca, o nome vai no log
 //   - TEXCOORD_0 (VEC2 float) e material com `baseColorTexture` (imagem em data URI
 //     ou arquivo ao lado do .gltf)
 //   - `cameras[0].perspective` (yfov/aspect/znear/zfar) e
@@ -33,6 +37,13 @@ namespace eng {
 
 struct GltfPrimitiva {
     MeshData mesh;                        // pos+normal; `mesh.uvs` quando há TEXCOORD_0
+    // Skin: 4 juntas e 4 pesos por vértice (vazio = mesh estático).
+    std::vector<std::int32_t> joints;     // 4 por vértice
+    std::vector<float> pesos;             // 4 por vértice, soma 1
+    bool tem_skin() const {
+        return !joints.empty() && !pesos.empty() &&
+               joints.size() == mesh.vertex_count() * 4 && pesos.size() == joints.size();
+    }
     Color cor{1.0f, 1.0f, 1.0f, 1.0f};
     std::string material;
     // bytes do arquivo de textura do material (PNG/JPG). Vazio = material só com cor.
@@ -60,6 +71,44 @@ struct GltfLightInfo {
     float intensidade = 1.0f;
 };
 
+// Skin do glTF: juntas (índice de nó) e a matriz inversa da pose de repouso.
+struct GltfSkin {
+    std::vector<int> juntas;
+    std::vector<Mat4> inversa_repouso;
+};
+
+// Canal de animação: um nó, uma propriedade e as chaves.
+enum class GltfCaminho { Translacao = 0, Rotacao = 1, Escala = 2 };
+enum class GltfInterp { Linear = 0, Step = 1 };
+
+struct GltfCanal {
+    int no = -1;
+    GltfCaminho caminho = GltfCaminho::Translacao;
+    GltfInterp interpolacao = GltfInterp::Linear;
+    std::vector<float> tempos;      // segundos
+    std::vector<Vec4> valores;      // T/S: xyz; R: quaternion (x,y,z,w)
+};
+
+struct GltfAnimacao {
+    std::string nome;
+    float duracao = 0.0f;  // maior tempo de entrada
+    std::vector<GltfCanal> canais;
+};
+
+// Nó com o TRS cru (o runtime da animação compõe a matriz).
+struct GltfNoBase {
+    std::string nome;
+    int mesh = -1;
+    int skin = -1;
+    std::vector<int> filhos;
+    int pai = -1;
+    Vec3 translacao{0.0f, 0.0f, 0.0f};
+    Quat rotacao{1.0f, 0.0f, 0.0f, 0.0f};  // w,x,y,z (glm)
+    Vec3 escala{1.0f, 1.0f, 1.0f};
+    bool tem_matriz = false;
+    Mat4 matriz{1.0f};
+};
+
 struct GltfCena {
     bool ok = false;
     std::string erro;
@@ -75,6 +124,10 @@ struct GltfCena {
     int nos_sem_mesh = 0;
     GltfCameraInfo camera;
     GltfLightInfo luz;
+    std::vector<GltfNoBase> nos_base;     // TODOS os nós, com TRS e hierarquia
+    std::vector<int> raizes;
+    std::vector<GltfSkin> skins;
+    std::vector<GltfAnimacao> animacoes;
     int primitivas_total = 0;
     int primitivas_ignoradas = 0;
 

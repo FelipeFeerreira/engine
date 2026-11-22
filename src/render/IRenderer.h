@@ -44,6 +44,12 @@ public:
         (void)mesh;
         return 0;
     }
+    // Atualiza os vértices de um mesh já criado (mesma contagem e mesmo layout).
+    // É o que a animação por skin usa: deforma na CPU e sobe os vértices.
+    virtual bool update_mesh(std::uint32_t mesh_id, const MeshData& mesh) {
+        (void)mesh_id; (void)mesh;
+        return false;
+    }
     // Começa a passada 3D: liga o teste de profundidade e limpa o depth do alvo.
     virtual bool begin_3d(const Camera3D& cam) {
         (void)cam;

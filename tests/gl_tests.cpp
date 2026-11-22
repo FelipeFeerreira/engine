@@ -16,6 +16,7 @@
 #include "render/camera2d.h"
 #include "render/camera3d.h"
 #include "render/font.h"
+#include "render/modelo.h"
 #include "render/gltf.h"
 #include "render/image.h"
 #include "render/mesh.h"
@@ -673,6 +674,76 @@ void test_hud_pixels(eng::IRenderer& r) {
                 r.stats().sprites);
 }
 
+
+// M5/2: a silhueta do modelo com skin muda entre t=0 e t=meio (contagem e caixa).
+void test_skin_pixels(eng::IRenderer& r) {
+    eng::ModeloAnimado m;
+    CHECK(m.carregar("assets/models/boneco-skin.gltf"));
+    if (!m.ok()) return;
+    const eng::GltfCena cena = eng::load_gltf("assets/models/boneco-skin.gltf");
+    const eng::GltfPrimitiva& prim = cena.meshes[0].primitivas[0];
+    int no_malha = -1, skin = -1;
+    for (const auto& nd : m.nos_com_mesh()) {
+        no_malha = nd.no;
+        skin = nd.skin;
+        break;
+    }
+    // Um mesh por pose (criados a partir do mesh deformado): a prova é da deformação,
+    // não do caminho de atualização do VBO.
+    m.avaliar(0.0f);
+    const std::uint32_t mesh_t0 = r.create_mesh(m.deformar(prim, skin, no_malha));
+    m.avaliar(1.0f);
+    const std::uint32_t mesh_t1 = r.create_mesh(m.deformar(prim, skin, no_malha));
+    CHECK(mesh_t0 != 0);
+    CHECK(mesh_t1 != 0);
+    const int W = 320, H = 180;
+    eng::Camera3D cam;
+    cam.set_perspective(50.0f, static_cast<float>(W) / H, 0.1f, 100.0f);
+    cam.orbit(eng::Vec3(1.0f, 0.2f, 0.0f), 4.0f, 0.0f, 0.0f);  // de frente para a fita
+    r.set_shadow_enabled(false);
+
+    std::vector<std::uint8_t> px_t0, px_t1;
+    const auto render = [&](std::uint32_t mesh, eng::ProbeResult& out,
+                            std::vector<std::uint8_t>* guardar) {
+        CHECK(r.begin_target(W, H));
+        r.begin_frame();
+        r.clear(eng::kGameClearColor);
+        r.begin_3d(cam);
+        eng::IRenderer::MeshInstance mi;
+        mi.cor = eng::Color{0.9f, 0.9f, 0.9f, 1.0f};
+        r.draw_mesh_instanced(mesh, &mi, 1);
+        r.end_3d();
+        r.end_frame();
+        out = eng::medir_caixa(r, 0, 0, W, H);
+        if (guardar) {
+            guardar->assign(static_cast<std::size_t>(W) * H * 4, 0);
+            CHECK(r.read_region(0, 0, W, H, guardar->data()));
+        }
+        r.end_target();
+    };
+
+    eng::ProbeResult t0, t1;
+    render(mesh_t0, t0, &px_t0);
+    render(mesh_t1, t1, &px_t1);  // meio (90 graus)
+    CHECK(t0.tem_sprite());
+    CHECK(t1.tem_sprite());
+    // A rotação de 90° em torno da junta PRESERVA a área (mesma contagem de px), então a
+    // prova de movimento é a caixa deslocada e os pixels que mudam de lugar.
+    long long mudaram = 0;
+    for (std::size_t i = 0; i + 3 < px_t0.size(); i += 4) {
+        if (px_t0[i] != px_t1[i] || px_t0[i + 1] != px_t1[i + 1] ||
+            px_t0[i + 2] != px_t1[i + 2]) {
+            ++mudaram;
+        }
+    }
+    CHECK(mudaram > 500);
+    CHECK(t0.x1s != t1.x1s || t0.y0s != t1.y0s);     // caixa deslocada
+    std::printf("  skin px: t=0 %lld px, caixa em (%d,%d) %dx%d | t=1 %lld px, caixa em "
+                "(%d,%d) %dx%d | px que mudaram %lld\n", t0.sprites, t0.x0s, t0.y0s,
+                t0.largura_conteudo(), t0.altura_conteudo(), t1.sprites, t1.x0s, t1.y0s,
+                t1.largura_conteudo(), t1.altura_conteudo(), mudaram);
+}
+
 }  // namespace
 
 int main() {
@@ -717,6 +788,7 @@ int main() {
     test_gltf_dois_meshes_na_imagem(*r);
     test_m5_hierarquia_e_textura(*r);
     test_hud_pixels(*r);
+    test_skin_pixels(*r);
 
     r->shutdown();
     delete r;

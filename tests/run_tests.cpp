@@ -19,6 +19,7 @@
 #include "demo/demo.h"
 #include "render/font.h"
 #include "render/gif.h"
+#include "render/modelo.h"
 #include "editor/undo.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
@@ -1580,6 +1581,101 @@ void test_gif() {
     }
 }
 
+// ---- M5/2: skin e animação (conta à mão) --------------------------------------
+
+void test_skin_animacao() {
+    using namespace eng;
+    ModeloAnimado m;
+    CHECK(m.carregar("assets/models/boneco-skin.gltf"));
+    if (!m.ok()) return;
+    CHECK(m.skins() == 1);
+    CHECK(m.animacoes() == 1);
+    CHECK(m.nome_animacao() == "levanta");
+    CHECK_NEAR(m.duracao(), 2.0f, 1e-4f);
+
+    const GltfCena cena = load_gltf("assets/models/boneco-skin.gltf");
+    CHECK(cena.ok);
+    CHECK(cena.skins.size() == 1);
+    CHECK(cena.skins[0].juntas.size() == 2);
+    CHECK(cena.skins[0].juntas[0] == 1);
+    CHECK(cena.skins[0].juntas[1] == 2);
+    CHECK(cena.animacoes.size() == 1);
+    CHECK(cena.animacoes[0].canais.size() == 1);
+    CHECK(cena.animacoes[0].canais[0].caminho == GltfCaminho::Rotacao);
+    const GltfPrimitiva& prim = cena.meshes[0].primitivas[0];
+    CHECK(prim.tem_skin());
+    CHECK(prim.joints.size() == prim.mesh.vertex_count() * 4);
+
+    // Nó da malha = 3 (o que tem mesh 0 e skin 0)
+    int no_malha = -1, skin = -1;
+    for (const auto& nd : m.nos_com_mesh()) {
+        no_malha = nd.no;
+        skin = nd.skin;
+        break;
+    }
+    CHECK(no_malha == 3);
+    CHECK(skin == 0);
+
+    // skin(j1) = T(1,0,0) * Rz(theta) * T(-1,0,0)
+    const auto vert = [&](float t, int i) {
+        m.avaliar(t);
+        const MeshData d = m.deformar(prim, skin, no_malha);
+        return Vec3(d.vertices[static_cast<std::size_t>(i) * 6 + 0],
+                    d.vertices[static_cast<std::size_t>(i) * 6 + 1],
+                    d.vertices[static_cast<std::size_t>(i) * 6 + 2]);
+    };
+
+    // t = 0: repouso
+    Vec3 v4 = vert(0.0f, 4);  // (2, -0,25, 0) na junta 1
+    CHECK_NEAR(v4.x, 2.0f, 1e-4f);
+    CHECK_NEAR(v4.y, -0.25f, 1e-4f);
+    Vec3 v2 = vert(0.0f, 2);  // (1,5, -0,25, 0) meio a meio
+    CHECK_NEAR(v2.x, 1.5f, 1e-4f);
+    Vec3 v0 = vert(0.0f, 0);  // (0, -0,25, 0) só na junta 0
+    CHECK_NEAR(v0.x, 0.0f, 1e-4f);
+
+    // t = 1 s: 90 graus -> Rz(90)*(x-1, y) + (1,0)
+    v4 = vert(1.0f, 4);  // Rz(90)*(1,-0,25) = (0,25, 1) -> (1,25, 1)
+    CHECK_NEAR(v4.x, 1.25f, 1e-3f);
+    CHECK_NEAR(v4.y, 1.0f, 1e-3f);
+    v2 = vert(1.0f, 2);  // 0,5*(1,5,-0,25) + 0,5*(1,25, 0,5) = (1,375, 0,125)
+    CHECK_NEAR(v2.x, 1.375f, 1e-3f);
+    CHECK_NEAR(v2.y, 0.125f, 1e-3f);
+    v0 = vert(1.0f, 0);  // junta 0 não se move
+    CHECK_NEAR(v0.x, 0.0f, 1e-4f);
+
+    // quase t = 2 s: 180 graus -> Rz(180)*(x-1,y) + (1,0). Uso 1,9999 porque o loop
+    // fecha exatamente em t = duração (t=2 cai de volta no início).
+    v4 = vert(1.9999f, 4);  // Rz(180)*(1,-0,25) = (-1, 0,25) -> (0, 0,25)
+    CHECK_NEAR(v4.x, 0.0f, 2e-3f);
+    CHECK_NEAR(v4.y, 0.25f, 2e-3f);
+    v2 = vert(1.9999f, 2);  // 0,5*(1,5,-0,25) + 0,5*(0,5,0,25) = (1,0, 0)
+    CHECK_NEAR(v2.x, 1.0f, 2e-3f);
+    CHECK_NEAR(v2.y, 0.0f, 2e-3f);
+
+    // o loop é explícito: t = 2 s volta para t = 0
+    const Vec3 no_fim = vert(2.0f, 4);
+    const Vec3 no_inicio = vert(0.0f, 4);
+    CHECK_NEAR(glm::length(no_fim - no_inicio), 0.0f, 1e-3f);
+
+    // A prova que importa: sem skin o valor seria o do repouso — o teste tem que notar.
+    m.avaliar(1.0f);
+    const MeshData com_skin = m.deformar(prim, skin, no_malha);
+    const MeshData sem_skin = m.deformar(prim, -1, no_malha);  // skin inválido = cópia
+    const Vec3 a(com_skin.vertices[4 * 6 + 0], com_skin.vertices[4 * 6 + 1],
+                 com_skin.vertices[4 * 6 + 2]);
+    const Vec3 b(sem_skin.vertices[4 * 6 + 0], sem_skin.vertices[4 * 6 + 1],
+                 sem_skin.vertices[4 * 6 + 2]);
+    CHECK(glm::length(a - b) > 0.5f);  // ignorar o skin daria erro de 1,25 unidade
+    std::printf("  skin: t=1 veio (%.4f, %.4f) e sem skin seria (%.4f, %.4f)\n", a.x, a.y, b.x,
+                b.y);
+
+    // loop: t = 2,5 s equivale a 0,5 s
+    const Vec3 v_meio = vert(0.5f, 4);
+    const Vec3 v_loop = vert(2.5f, 4);
+    CHECK_NEAR(glm::length(v_meio - v_loop), 0.0f, 1e-3f);
+}
+
 }  // namespace
 
 int main() {
@@ -1623,6 +1719,7 @@ int main() {
     test_demo_mundo();
     test_fonte();
     test_gif();
+    test_skin_animacao();
     std::printf("%d passaram, %d falharam\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

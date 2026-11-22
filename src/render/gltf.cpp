@@ -1,6 +1,7 @@
 #include "render/gltf.h"
 
 #include <cstring>
+#include <cmath>
 #include <functional>
 #include <filesystem>
 #include <fstream>
@@ -147,6 +148,99 @@ bool ler_indices(const oj& doc, const std::vector<std::vector<std::uint8_t>>& bu
             std::memcpy(&v, q, sizeof(v));
             out[i] = v;
         }
+    }
+    return true;
+}
+
+// JOINTS_0: 4 inteiros por vértice (ubyte ou ushort).
+bool ler_juntas(const oj& doc, const std::vector<std::vector<std::uint8_t>>& buffers,
+                const oj& acc, std::vector<std::int32_t>& out, std::string& erro) {
+    if (!acc.is_object() || !acc.contains("bufferView")) {
+        erro = "JOINTS_0 sem bufferView";
+        return false;
+    }
+    const int comp = acc.value("componentType", 0);
+    if (comp != 5121 && comp != 5123) {
+        erro = "JOINTS_0 componentType " + std::to_string(comp) + " (aceito 5121/5123)";
+        return false;
+    }
+    const std::size_t count = acc.value("count", 0);
+    const int bv_index = acc.value("bufferView", 0);
+    if (count == 0 || bv_index < 0 ||
+        static_cast<std::size_t>(bv_index) >= doc["bufferViews"].size()) {
+        erro = "JOINTS_0 com accessor invalido";
+        return false;
+    }
+    const oj& bv = doc["bufferViews"][bv_index];
+    const int buf = bv.value("buffer", 0);
+    if (buf < 0 || static_cast<std::size_t>(buf) >= buffers.size()) {
+        erro = "JOINTS_0 com buffer invalido";
+        return false;
+    }
+    const std::size_t tam = comp == 5121 ? 1 : 2;
+    const std::size_t base = bv.value("byteOffset", 0) + acc.value("byteOffset", 0);
+    const std::size_t stride = bv.contains("byteStride") ? bv.value("byteStride", 0) : tam * 4;
+    const std::vector<std::uint8_t>& dados = buffers[static_cast<std::size_t>(buf)];
+    if (base + (count - 1) * stride + tam * 4 > dados.size()) {
+        erro = "JOINTS_0 passou do fim do buffer";
+        return false;
+    }
+    out.resize(count * 4);
+    for (std::size_t i = 0; i < count; ++i) {
+        for (int c = 0; c < 4; ++c) {
+            const std::uint8_t* q = dados.data() + base + i * stride + c * tam;
+            if (comp == 5121) {
+                out[i * 4 + c] = *q;
+            } else {
+                std::uint16_t v = 0;
+                std::memcpy(&v, q, sizeof(v));
+                out[i * 4 + c] = v;
+            }
+        }
+    }
+    return true;
+}
+
+// MAT4 float (inverseBindMatrices), coluna por coluna como o glTF guarda.
+bool ler_matrizes(const oj& doc, const std::vector<std::vector<std::uint8_t>>& buffers,
+                  const oj& acc, std::vector<Mat4>& out, std::string& erro) {
+    if (!acc.is_object() || !acc.contains("bufferView")) {
+        erro = "inverseBindMatrices sem bufferView";
+        return false;
+    }
+    if (acc.value("componentType", 0) != 5126 || acc.value("type", std::string("")) != "MAT4") {
+        erro = "inverseBindMatrices precisa ser MAT4 float";
+        return false;
+    }
+    const std::size_t count = acc.value("count", 0);
+    const int bv_index = acc.value("bufferView", 0);
+    if (count == 0 || bv_index < 0 ||
+        static_cast<std::size_t>(bv_index) >= doc["bufferViews"].size()) {
+        erro = "inverseBindMatrices com accessor invalido";
+        return false;
+    }
+    const oj& bv = doc["bufferViews"][bv_index];
+    const int buf = bv.value("buffer", 0);
+    if (buf < 0 || static_cast<std::size_t>(buf) >= buffers.size()) {
+        erro = "inverseBindMatrices com buffer invalido";
+        return false;
+    }
+    const std::size_t base = bv.value("byteOffset", 0) + acc.value("byteOffset", 0);
+    const std::size_t stride = bv.contains("byteStride") ? bv.value("byteStride", 0) : 64;
+    const std::vector<std::uint8_t>& dados = buffers[static_cast<std::size_t>(buf)];
+    if (base + (count - 1) * stride + 64 > dados.size()) {
+        erro = "inverseBindMatrices passou do fim do buffer";
+        return false;
+    }
+    out.resize(count, Mat4(1.0f));
+    for (std::size_t i = 0; i < count; ++i) {
+        float f[16] = {};
+        std::memcpy(f, dados.data() + base + i * stride, sizeof(f));
+        Mat4 m(1.0f);
+        for (int col = 0; col < 4; ++col) {
+            for (int lin = 0; lin < 4; ++lin) m[col][lin] = f[col * 4 + lin];
+        }
+        out[i] = m;
     }
     return true;
 }
@@ -463,6 +557,28 @@ GltfCena load_gltf(const std::string& path) {
             }
             GltfPrimitiva gp;
             const std::size_t n = pos.size() / 3;
+            if (attrs.contains("JOINTS_0") && attrs.contains("WEIGHTS_0")) {
+                std::vector<std::int32_t> juntas;
+                if (!ler_juntas(doc, buffers, doc["accessors"][attrs["JOINTS_0"].get<int>()],
+                                juntas, erro)) {
+                    cena.erro = "JOINTS_0 (" + gm.nome + "): " + erro;
+                    return cena;
+                }
+                std::vector<float> pesos;
+                if (!ler_floats(doc, buffers, doc["accessors"][attrs["WEIGHTS_0"].get<int>()], 4,
+                                pesos, erro)) {
+                    cena.erro = "WEIGHTS_0 (" + gm.nome + "): " + erro;
+                    return cena;
+                }
+                if (juntas.size() == n * 4 && pesos.size() == n * 4) {
+                    gp.joints = std::move(juntas);
+                    gp.pesos = std::move(pesos);
+                } else {
+                    cena.erro = "JOINTS_0/WEIGHTS_0 com contagem diferente dos vertices em '" +
+                                gm.nome + "'";
+                    return cena;
+                }
+            }
             if (attrs.contains("TEXCOORD_0")) {
                 std::vector<float> uv;
                 if (!ler_floats(doc, buffers, doc["accessors"][attrs["TEXCOORD_0"].get<int>()], 2,
@@ -534,9 +650,12 @@ GltfCena load_gltf(const std::string& path) {
         std::vector<int> mesh_do_no(total, -1);
         std::vector<bool> tem_pai(total, false);
 
+        cena.nos_base.resize(total);
         for (std::size_t i = 0; i < total; ++i) {
             const auto& no = doc["nodes"][i];
             nomes_no[i] = no.value("name", std::string("no"));
+            GltfNoBase& nb = cena.nos_base[i];
+            nb.nome = nomes_no[i];
             if (no.contains("children") && no["children"].is_array()) {
                 for (const auto& c : no["children"]) {
                     const std::size_t ci = c.get<std::size_t>();
@@ -548,8 +667,17 @@ GltfCena load_gltf(const std::string& path) {
             }
             if (no.contains("mesh") && no["mesh"].is_number()) {
                 mesh_do_no[i] = no["mesh"].get<int>();
+                nb.mesh = mesh_do_no[i];
             }
+            if (no.contains("skin") && no["skin"].is_number()) {
+                nb.skin = no["skin"].get<int>();
+            }
+            nb.filhos.clear();
+            for (const std::size_t f : filhos[i]) nb.filhos.push_back(static_cast<int>(f));
             Mat4 m(1.0f);
+            Vec3 t(0.0f);
+            Vec3 s(1.0f);
+            Quat q(1.0f, 0.0f, 0.0f, 0.0f);
             if (no.contains("matrix") && no["matrix"].is_array() && no["matrix"].size() == 16) {
                 // glTF guarda a matriz por coluna
                 for (int col = 0; col < 4; ++col) {
@@ -558,8 +686,7 @@ GltfCena load_gltf(const std::string& path) {
                     }
                 }
             } else {
-                Vec3 t(0.0f), s(1.0f);
-                Quat q(1.0f, 0.0f, 0.0f, 0.0f);
+                // t/s/q vêm do escopo de fora: nb.translacao/rotacao/escala usam os mesmos
                 if (no.contains("translation") && no["translation"].is_array() &&
                     no["translation"].size() >= 3) {
                     t = Vec3(no["translation"][0].get<float>(), no["translation"][1].get<float>(),
@@ -577,6 +704,11 @@ GltfCena load_gltf(const std::string& path) {
                 }
                 m = glm::translate(Mat4(1.0f), t) * glm::mat4_cast(q) * glm::scale(Mat4(1.0f), s);
             }
+            nb.translacao = t;
+            nb.rotacao = q;
+            nb.escala = s;
+            nb.tem_matriz = no.contains("matrix");
+            nb.matriz = m;
             locais[i] = m;
         }
 
@@ -614,7 +746,105 @@ GltfCena load_gltf(const std::string& path) {
             }
             for (const std::size_t f : filhos[i]) visita(f, mundo);
         };
+        cena.raizes.clear();
+        for (const std::size_t r : raizes) cena.raizes.push_back(static_cast<int>(r));
         for (const std::size_t r : raizes) visita(r, Mat4(1.0f));
+        // pai de cada nó (para o runtime da animação)
+        for (std::size_t i = 0; i < total; ++i) {
+            for (const std::size_t f : filhos[i]) {
+                if (f < total) cena.nos_base[f].pai = static_cast<int>(i);
+            }
+        }
+    }
+
+    // Skins: juntas e a matriz inversa da pose de repouso.
+    if (doc.contains("skins") && doc["skins"].is_array()) {
+        for (const auto& sk : doc["skins"]) {
+            GltfSkin skin;
+            if (sk.contains("joints") && sk["joints"].is_array()) {
+                for (const auto& j : sk["joints"]) skin.juntas.push_back(j.get<int>());
+            }
+            if (skin.juntas.empty()) {
+                cena.erro = "skin sem joints";
+                return cena;
+            }
+            if (sk.contains("inverseBindMatrices") && sk["inverseBindMatrices"].is_number()) {
+                std::string erro_ibm;
+                if (!ler_matrizes(doc, buffers,
+                                  doc["accessors"][sk["inverseBindMatrices"].get<int>()],
+                                  skin.inversa_repouso, erro_ibm)) {
+                    cena.erro = "skin: " + erro_ibm;
+                    return cena;
+                }
+            }
+            if (skin.inversa_repouso.size() != skin.juntas.size()) {
+                skin.inversa_repouso.assign(skin.juntas.size(), Mat4(1.0f));
+                cena.avisos += "skin sem inverseBindMatrices: usei identidade; ";
+            }
+            cena.skins.push_back(std::move(skin));
+        }
+    }
+
+    // Animações: canais (nó + caminho) e samplers (tempos + valores).
+    if (doc.contains("animations") && doc["animations"].is_array()) {
+        for (const auto& an : doc["animations"]) {
+            GltfAnimacao anim;
+            anim.nome = an.value("name", std::string("animacao"));
+            if (!an.contains("channels") || !an.contains("samplers")) continue;
+            const oj& samp = an["samplers"];
+            for (const auto& ch : an["channels"]) {
+                if (!ch.contains("sampler") || !ch.contains("target")) continue;
+                const auto& alvo = ch["target"];
+                if (!alvo.contains("node") || !alvo.contains("path")) continue;
+                const std::string caminho = alvo["path"].get<std::string>();
+                GltfCanal canal;
+                canal.no = alvo["node"].get<int>();
+                if (caminho == "translation") {
+                    canal.caminho = GltfCaminho::Translacao;
+                } else if (caminho == "rotation") {
+                    canal.caminho = GltfCaminho::Rotacao;
+                } else if (caminho == "scale") {
+                    canal.caminho = GltfCaminho::Escala;
+                } else {
+                    cena.avisos += "canal '" + caminho + "' ignorado (so T/R/S); ";
+                    continue;
+                }
+                const int si = ch["sampler"].get<int>();
+                if (si < 0 || static_cast<std::size_t>(si) >= samp.size()) continue;
+                const auto& sm = samp[si];
+                const std::string interp = sm.value("interpolation", std::string("LINEAR"));
+                if (interp == "CUBICSPLINE") {
+                    cena.avisos += "interpolacao CUBICSPLINE tratada como LINEAR; ";
+                } else if (interp == "STEP") {
+                    canal.interpolacao = GltfInterp::Step;
+                }
+                std::string erro_anim;
+                if (!ler_floats(doc, buffers, doc["accessors"][sm["input"].get<int>()], 1,
+                                canal.tempos, erro_anim)) {
+                    cena.erro = "animacao input: " + erro_anim;
+                    return cena;
+                }
+                std::vector<float> vals;
+                const int componentes = canal.caminho == GltfCaminho::Rotacao ? 4 : 3;
+                if (!ler_floats(doc, buffers, doc["accessors"][sm["output"].get<int>()],
+                                componentes, vals, erro_anim)) {
+                    cena.erro = "animacao output: " + erro_anim;
+                    return cena;
+                }
+                canal.valores.resize(canal.tempos.size());
+                for (std::size_t k = 0; k < canal.tempos.size(); ++k) {
+                    Vec4 v(0.0f);
+                    for (int c = 0; c < componentes; ++c) v[c] = vals[k * componentes + c];
+                    if (componentes == 3) v.w = 0.0f;
+                    canal.valores[k] = v;
+                }
+                if (!canal.tempos.empty()) {
+                    anim.duracao = std::fmax(anim.duracao, canal.tempos.back());
+                }
+                anim.canais.push_back(std::move(canal));
+            }
+            cena.animacoes.push_back(std::move(anim));
+        }
     }
     if (cena.nos.empty()) {
         // Sem nós: desenha cada mesh na origem (não é erro).

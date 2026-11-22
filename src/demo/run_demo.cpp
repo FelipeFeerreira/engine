@@ -14,6 +14,7 @@
 #include "render/png.h"
 #include "render/font.h"
 #include "render/gltf.h"
+#include "render/modelo.h"
 #include "render/image.h"
 #include "render/mesh.h"
 
@@ -122,6 +123,30 @@ int run_demo(const DemoOptions& opts) {
     std::vector<std::uint8_t> pixels;
     double tempo_jogo = 0.0;
 
+    // Personagem com skin e animação (M5/2): modelo glTF de 2 juntas, deformado na CPU.
+    ModeloAnimado boneco;
+    std::uint32_t mesh_boneco = 0;
+    int no_malha_boneco = -1;
+    int skin_boneco = -1;
+    GltfPrimitiva prim_boneco;
+    if (boneco.carregar("assets/models/boneco-skin.gltf")) {
+        const GltfCena cena_boneco = load_gltf("assets/models/boneco-skin.gltf");
+        if (cena_boneco.ok && !cena_boneco.meshes.empty() &&
+            !cena_boneco.meshes[0].primitivas.empty()) {
+            prim_boneco = cena_boneco.meshes[0].primitivas[0];
+            mesh_boneco = r->create_mesh(prim_boneco.mesh);
+            for (const auto& nd : boneco.nos_com_mesh()) {
+                no_malha_boneco = nd.no;
+                skin_boneco = nd.skin;
+                break;
+            }
+        }
+        ENG_INFO("demo", "personagem: %zu nos, %d skin, animacao '%s' (%.2f s)", boneco.nos(),
+                 boneco.skins(), boneco.nome_animacao().c_str(), boneco.duracao());
+    } else {
+        ENG_WARN("demo", "boneco-skin.gltf nao carregou: %s", boneco.erro().c_str());
+    }
+
     Camera3D cam;
     const float aspecto = static_cast<float>(opts.width) / static_cast<float>(opts.height);
     cam.set_perspective(55.0f, aspecto, 0.1f, 200.0f);
@@ -215,6 +240,19 @@ int run_demo(const DemoOptions& opts) {
                        glm::scale(Mat4(1.0f), Vec3(0.9f));
             mi.cor = Color{0.95f, 0.85f, 0.35f, 1.0f};
             r->draw_mesh_instanced(mesh_caixa, &mi, 1);
+        }
+
+        // Personagem animado: deforma no tempo do jogo e sobe os vértices.
+        if (mesh_boneco != 0 && boneco.ok()) {
+            boneco.avaliar(static_cast<float>(tempo_jogo));
+            const MeshData deformado = boneco.deformar(prim_boneco, skin_boneco, no_malha_boneco);
+            r->update_mesh(mesh_boneco, deformado);
+            IRenderer::MeshInstance mi;
+            mi.model = glm::translate(Mat4(1.0f), Vec3(-2.0f, 0.9f, -1.5f)) *
+                       glm::rotate(Mat4(1.0f), deg_to_rad(-35.0f), Vec3(0.0f, 1.0f, 0.0f)) *
+                       glm::scale(Mat4(1.0f), Vec3(1.4f, 1.4f, 1.4f));
+            mi.cor = Color{0.95f, 0.55f, 0.30f, 1.0f};
+            r->draw_mesh_instanced(mesh_boneco, &mi, 1);
         }
 
         // Itens de coleta: todos os que faltam em UMA chamada instanciada.

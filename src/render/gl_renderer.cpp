@@ -518,9 +518,11 @@ public:
             vbo = mesh.vertices;
         }
         g.stride = g.tem_uv ? 8 * 4 : kMeshStrideBytes;
+        g.vertex_count = n_vert;
         glCreateBuffers(1, &g.vbo);
+        // DYNAMIC_STORAGE: o skin reescreve estes vértices todo frame (update_mesh).
         glNamedBufferStorage(g.vbo, static_cast<GLsizeiptr>(vbo.size() * sizeof(float)),
-                             vbo.data(), 0);  // estático
+                             vbo.data(), GL_DYNAMIC_STORAGE_BIT);
         glCreateBuffers(1, &g.ebo);
         glNamedBufferStorage(g.ebo,
                              static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(std::uint32_t)),
@@ -579,6 +581,31 @@ public:
         ENG_INFO("render", "mesh %u: %zu vertices, %zu indices", id, mesh.vertex_count(),
                  mesh.indices.size());
         return id;
+    }
+
+    bool update_mesh(std::uint32_t mesh_id, const MeshData& mesh) override {
+        const auto it = meshes_.find(mesh_id);
+        if (it == meshes_.end() || !mesh.valido()) return false;
+        MeshGpu& g = it->second;
+        if (mesh.vertex_count() != g.vertex_count) {
+            ENG_ERROR("render", "update_mesh: %zu vertices no mesh %u (esperado %zu)",
+                      mesh.vertex_count(), mesh_id, g.vertex_count);
+            return false;
+        }
+        std::vector<float> vbo;
+        if (g.tem_uv) {
+            vbo.resize(mesh.vertex_count() * 8);
+            for (std::size_t i = 0; i < mesh.vertex_count(); ++i) {
+                for (int c = 0; c < 6; ++c) vbo[i * 8 + c] = mesh.vertices[i * 6 + c];
+                vbo[i * 8 + 6] = mesh.uvs[i * 2 + 0];
+                vbo[i * 8 + 7] = mesh.uvs[i * 2 + 1];
+            }
+        } else {
+            vbo = mesh.vertices;
+        }
+        glNamedBufferSubData(g.vbo, 0, static_cast<GLsizeiptr>(vbo.size() * sizeof(float)),
+                             vbo.data());
+        return true;
     }
 
     bool begin_3d(const Camera3D& cam) override {
@@ -736,6 +763,7 @@ private:
         GLsizei index_count = 0;
         bool tem_uv = false;
         int stride = 0;
+        std::size_t vertex_count = 0;
     };
 
     static constexpr int kInstanceFloats = 20;  // mat4 (16) + cor rgba (4)
