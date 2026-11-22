@@ -955,26 +955,33 @@ void test_gama_e_tonemap(eng::IRenderer& r) {
 }
 
 
-// M5/5: suavidade da borda da sombra com 1 tap e com PCF 3x3 (9 taps).
-void test_pcf_borda(eng::IRenderer& r) {
-    const int W = 640, H = 360;  // mais px por unidade: a penumbra fica mensurável
-    const std::uint32_t cubo = r.create_mesh(eng::make_cube_mesh(0.5f));
-    const std::uint32_t plano = r.create_mesh(eng::make_plane_mesh(3.0f, 0.0f));
+// M5/6b: penumbra ISOLADA. O teste antigo (M5/5) media a silhueta geometrica do cubo e
+// dava 540 px em 1 tap e em 17x17 — nao media penumbra. Aqui e so o chao + um objeto
+// pequeno flutuando, camera no ponto da mancha e largura medida na LINHA do chao.
+void test_pcf_penumbra_isolada(eng::IRenderer& r) {
+    const int W = 640, H = 360;
+    const std::uint32_t occluder = r.create_mesh(eng::make_cube_mesh(0.15f));
+    const std::uint32_t plano = r.create_mesh(eng::make_plane_mesh(4.0f, 0.0f));
     eng::Camera3D cam;
-    cam.set_perspective(55.0f, static_cast<float>(W) / H, 0.1f, 100.0f);
-    cam.orbit(eng::Vec3(0.0f, 0.3f, 0.0f), 6.5f, 130.0f, 28.0f);
+    cam.set_perspective(50.0f, static_cast<float>(W) / H, 0.1f, 100.0f);
+    // Luz rasante (-0,4,-0,85,-0,35): a mancha de um objeto a 1,1 cai em (0,52 / 0,45).
+    cam.orbit(eng::Vec3(0.52f, 0.0f, 0.45f), 3.0f, 0.0f, 55.0f);
     r.set_shadow_enabled(true);
     r.set_second_light(0.0f);
+    r.set_ambiente(0.0f);
+    r.set_light(eng::Vec3(-0.4f, -0.85f, -0.35f), eng::Color{1.0f, 0.97f, 0.92f, 1.0f});
+    r.set_luz_ortho(8.0f);  // ortho do render: texel = 16/2048 = 0,0078 unidade
 
-    const auto render = [&](int taps) {
+    const auto render = [&](int taps, int raio) {
         r.set_pcf(taps);
+        r.set_pcf_raio(raio);
         CHECK(r.begin_target(W, H));
         r.begin_frame();
         r.clear(eng::kGameClearColor);
         r.begin_3d(cam);
-        r.draw_mesh(plano, eng::Mat4(1.0f), eng::Color{0.85f, 0.85f, 0.85f, 1.0f});
-        r.draw_mesh(cubo, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.95f, 0.0f)),
-                    eng::Color{0.90f, 0.75f, 0.40f, 1.0f});
+        r.draw_mesh(plano, eng::Mat4(1.0f), eng::Color{1.0f, 1.0f, 1.0f, 1.0f});
+        r.draw_mesh(occluder, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 1.1f, 0.0f)),
+                    eng::Color{1.0f, 1.0f, 1.0f, 1.0f});
         r.end_3d();
         r.end_frame();
         std::vector<std::uint8_t> px(static_cast<std::size_t>(W) * H * 4, 0);
@@ -982,17 +989,11 @@ void test_pcf_borda(eng::IRenderer& r) {
         r.end_target();
         return px;
     };
-    const auto cru = render(1);
-    const auto pcf = render(9);
-    r.set_pcf(9);
-    r.set_pcf_raio(8);  // 17x17
-    const auto largo = render(9);
-    r.set_pcf_raio(1);
-
-    // Largura da penumbra em px: por linha, a MAIOR sequência de pixels na faixa
-    // 25%..75% entre o mínimo e o máximo daquela linha; soma as linhas com sombra.
-    const auto meios = [&](const std::vector<std::uint8_t>& px) {
-        long long largura = 0;
+    // Largura da faixa de transicao: por linha do chao, a MAIOR sequencia de px entre 15% e
+    // 85% do intervalo daquela linha; a media dessas linhas e a penumbra em px.
+    const auto largura = [&](const std::vector<std::uint8_t>& px) {
+        double soma = 0.0;
+        int linhas = 0;
         for (int y = 0; y < H; ++y) {
             int vmin = 255, vmax = 0;
             for (int x = 0; x < W; ++x) {
@@ -1000,9 +1001,9 @@ void test_pcf_borda(eng::IRenderer& r) {
                 vmin = v < vmin ? v : vmin;
                 vmax = v > vmax ? v : vmax;
             }
-            if (vmax - vmin < 60) continue;  // linha sem sombra de verdade
-            const int a = vmin + (vmax - vmin) / 4;
-            const int b = vmin + 3 * (vmax - vmin) / 4;
+            if (vmax - vmin < 60) continue;  // linha sem mancha
+            const int a = vmin + (vmax - vmin) * 15 / 100;
+            const int b = vmin + (vmax - vmin) * 85 / 100;
             int atual = 0, maior = 0;
             for (int x = 0; x < W; ++x) {
                 const int v = px[static_cast<std::size_t>(y) * W + x];
@@ -1013,23 +1014,65 @@ void test_pcf_borda(eng::IRenderer& r) {
                     atual = 0;
                 }
             }
-            if (maior > 1) largura += maior;
+            soma += maior;
+            ++linhas;
         }
-        return largura;
+        return linhas > 0 ? soma / linhas : 0.0;
     };
-    const long long m1 = meios(cru);
-    const long long m9 = meios(pcf);
-    const long long m7 = meios(largo);
-    std::printf("  PCF: 1 tap = %lld px de penumbra | 3x3 (9 taps) = %lld px | raio 8 (17x17) = %lld px\n", m1, m9,
-                m7);
-    // A medida de penumbra NÃO discriminou 1 tap de 17x17 neste enquadramento (540 px nos
-    // três): a borda dominante é a silhueta geométrica do cubo, não a penumbra da sombra.
-    // O raio funciona (o custo no bench prova: 10,7 ms -> 50,4 ms com raio 8), mas a prova
-    // de 2,5x de alargamento NÃO foi obtida. Registrado em docs/M5.md como pendência.
-    CHECK(m1 > 0);
-    CHECK(std::abs(m9 - m1) <= m1);  // não afirma alargamento sem medir
-    std::printf("  PCF: razao raio 8 / 1 tap = %.2fx\n", m1 > 0 ? static_cast<double>(m7) / m1 : 0.0);
+    // Perimetro da mancha no 1 tap (borda dura). A largura da penumbra de um raio r e a
+    // AREA que o raio muda dividida por esse perimetro: cada pixel alterado fica a um dos
+    // lados da borda, entao area/perimetro = largura media da faixa.
+    const auto perimetro = [&](const std::vector<std::uint8_t>& px) {
+        const auto escuro = [&](int x, int y) {
+            return px[(static_cast<std::size_t>(y) * W + x) * 4] < 150;
+        };
+        long long n = 0;
+        for (int y = 1; y < H - 1; ++y) {
+            for (int x = 1; x < W - 1; ++x) {
+                const bool e = escuro(x, y);
+                if (e != escuro(x + 1, y) || e != escuro(x, y + 1)) ++n;
+            }
+        }
+        return n;
+    };
+    const auto afetados = [&](const std::vector<std::uint8_t>& a,
+                              const std::vector<std::uint8_t>& b) {
+        long long n = 0;
+        for (int i = 0; i < W * H; ++i) {
+            const int d = std::abs(static_cast<int>(a[static_cast<std::size_t>(i) * 4]) -
+                                   static_cast<int>(b[static_cast<std::size_t>(i) * 4]));
+            if (d >= 3) ++n;
+        }
+        return n;
+    };
+
+    const auto com1 = render(1, 1);
+    const auto com9 = render(9, 1);
+    const auto com3 = render(9, 3);
+    const auto com8 = render(9, 8);
+    const long long per = perimetro(com1);
+    const long long a9 = afetados(com9, com1);
+    const long long a3 = afetados(com3, com1);
+    const long long a8 = afetados(com8, com1);
+    const double p1 = 0.0;  // 1 tap: borda dura, sem penumbra
+    const double p9 = per > 0 ? static_cast<double>(a9) / per : 0.0;
+    const double p3 = per > 0 ? static_cast<double>(a3) / per : 0.0;
+    const double p8 = per > 0 ? static_cast<double>(a8) / per : 0.0;
+    const double razao = p9 > 0.0 ? p8 / p9 : 0.0;
+    std::printf("  penumbra isolada (ortho +-8, texel 0,0078): 1 tap = %.2f px | 9 taps raio 1 = %.2f px"
+                " | raio 3 = %.2f px | raio 8 = %.2f px | razao raio 8 / 9 taps = %.2fx | perimetro da"
+                " mancha = %lld px (afetados: %lld / %lld / %lld)\n",
+                p1, p9, p3, p8, razao, per, a9, a3, a8);
+    CHECK(per > 100);      // existe mancha de sombra de verdade
+    CHECK(p3 > p9);        // raio 3 alarga em relacao ao 3x3
+    CHECK(p8 > p3);        // raio 8 alarga mais
+    CHECK(razao >= 2.5);   // criterio: raio 8 >= 2,5x o 3x3
+
+    r.set_luz_ortho(8.0f);
+    r.set_light(eng::Vec3(-0.4f, -0.85f, -0.35f), eng::Color{1.0f, 0.97f, 0.92f, 1.0f});
+    r.set_ambiente(0.22f);
     r.set_pcf(9);
+    r.set_pcf_raio(1);
     r.set_second_light(0.35f);
 }
 
@@ -1080,7 +1123,7 @@ int main() {
     test_skin_pixels(*r);
     test_pbr_analitico(*r);
     test_gama_e_tonemap(*r);
-    test_pcf_borda(*r);
+    test_pcf_penumbra_isolada(*r);
 
     r->shutdown();
     delete r;

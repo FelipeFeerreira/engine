@@ -202,12 +202,12 @@ float fator_sombra() {
     if (uPCFTaps <= 1) {
         return (atual <= texture(uShadowMap, c.xy).r) ? 1.0 : 0.0;
     }
-    // PCF em quadrado de raio uPCFRaio (loop máximo 9x9, com skip)
+    // PCF em quadrado de raio uPCFRaio: dois lacos aninhados limitados pelo raio
+    // (antes era um laco fixo -8..8 com 'continue', que varria 289 texels sempre).
     float soma = 0.0;
     float total = 0.0;
-    for (int dx = -8; dx <= 8; ++dx) {
-        for (int dy = -8; dy <= 8; ++dy) {
-            if (abs(dx) > uPCFRaio || abs(dy) > uPCFRaio) continue;
+    for (int dx = -uPCFRaio; dx <= uPCFRaio; ++dx) {
+        for (int dy = -uPCFRaio; dy <= uPCFRaio; ++dy) {
             float d = texture(uShadowMap, c.xy + vec2(dx, dy) * texel).r;
             soma += (atual <= d) ? 1.0 : 0.0;
             total += 1.0;
@@ -436,7 +436,11 @@ public:
             us_inst_ = glGetUniformLocation(program_shadow_, "uInstanciado");
 
             glCreateTextures(GL_TEXTURE_2D, 1, &shadow_tex_);
-            glTextureStorage2D(shadow_tex_, 1, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize);
+            if (const char* sm = std::getenv("ENGINE_SHADOW_MAPA")) {
+                const int v = std::atoi(sm);
+                if (v == 1024 || v == 2048 || v == 4096) shadow_size_ = v;
+            }
+            glTextureStorage2D(shadow_tex_, 1, GL_DEPTH_COMPONENT24, shadow_size_, shadow_size_);
             glTextureParameteri(shadow_tex_, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             glTextureParameteri(shadow_tex_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTextureParameteri(shadow_tex_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -450,8 +454,8 @@ public:
                 ENG_ERROR("render", "FBO de sombra incompleto (0x%x)", st);
                 return false;
             }
-            ENG_INFO("render", "shadow map %dx%d (uma luz direcional, PCF 3x3)", kShadowSize,
-                     kShadowSize);
+            ENG_INFO("render", "shadow map %dx%d (uma luz direcional, PCF 3x3)", shadow_size_,
+                     shadow_size_);
         }
 
         // Programa de apresentação (tone mapping + gama) e FBO de saída RGBA8.
@@ -1009,6 +1013,10 @@ public:
         pcf_raio_ = texels < 1 ? 1 : (texels > 8 ? 8 : texels);
     }
 
+    void set_luz_ortho(float meia_largura) override {
+        luz_ortho_ = meia_largura < 0.5f ? 0.5f : (meia_largura > 32.0f ? 32.0f : meia_largura);
+    }
+
     void set_ambiente(float valor) override {
         ambiente_ = valor < 0.0f ? 0.0f : (valor > 1.0f ? 1.0f : valor);
     }
@@ -1276,11 +1284,11 @@ private:
         const Vec3 dir = luz_dir_;
         const Vec3 olho = -dir * 18.0f;
         const Mat4 v = glm::lookAt(olho, Vec3(0.0f), Vec3(0.0f, 1.0f, 0.0f));
-        const Mat4 pr = glm::ortho(-8.0f, 8.0f, -8.0f, 8.0f, 0.1f, 40.0f);
+        const Mat4 pr = glm::ortho(-luz_ortho_, luz_ortho_, -luz_ortho_, luz_ortho_, 0.1f, 40.0f);
         light_vp_ = pr * v;
 
         glBindFramebuffer(GL_FRAMEBUFFER, shadow_fbo_);
-        glViewport(0, 0, kShadowSize, kShadowSize);
+        glViewport(0, 0, shadow_size_, shadow_size_);
         glClear(GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
@@ -1349,7 +1357,9 @@ private:
     }
 
     static constexpr std::size_t max_quads_ = 16384;
-    static constexpr int kShadowSize = 2048;  // faixa inicial; cresce sob demanda
+    // Padrão do mapa de sombra: 2048. ENGINE_SHADOW_MAPA=1024|2048|4096 permite medir o
+    // custo de cada tamanho (foi assim que o padrão foi escolhido; ver docs/M5.md).
+    static constexpr int kShadowSize = 2048;
     std::size_t capacity_quads_ = 0;
     GLsizeiptr vbo_bytes_ = 0;
 
@@ -1414,6 +1424,8 @@ private:
     float ambiente_ = 0.06f;
     int pcf_taps_ = 9;
     int pcf_raio_ = 1;
+    float luz_ortho_ = 8.0f;
+    int shadow_size_ = kShadowSize;
     GLuint program_ceu_ = 0;
     GLint uc_topo_ = -1;
     GLint uc_base_ = -1;

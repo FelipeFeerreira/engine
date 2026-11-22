@@ -115,6 +115,9 @@ public:
     virtual void set_pcf(int taps) { (void)taps; }
     // Raio do PCF em texels do shadow map (1 = 3x3, 2 = 5x5, 3 = 7x7...).
     virtual void set_pcf_raio(int texels) { (void)texels; }
+    // Meia-largura do ortho da luz em unidades de mundo (padrão 8). Apertar aumenta o
+    // texel do shadow map na cena e dá penumbra visível ao raio do PCF.
+    virtual void set_luz_ortho(float meia_largura) { (void)meia_largura; }
     // Céu em degradê vertical, desenhado no alvo SEM geometria (triângulo de tela cheia,
     // sem teste de profundidade). Substitui as faixas de quads que apareciam como lajes.
     virtual void desenhar_ceu(const Color& topo, const Color& base) {
