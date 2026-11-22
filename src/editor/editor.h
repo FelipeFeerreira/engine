@@ -8,6 +8,7 @@
 
 #include "game/pong.h"
 #include "render/camera3d.h"
+#include "render/modelo.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
 #include "render/camera2d.h"
@@ -100,6 +101,11 @@ public:
         }
     }
     // Câmera do arquivo glTF (perspectiva): fov/aspecto substituem o padrão do editor.
+    // Personagem com skin e animação dentro do editor (relógio próprio).
+    bool carregar_boneco(IRenderer& r, const std::string& caminho);
+    void set_boneco_tempo(float t) { tempo_boneco_ = t; }
+    bool boneco_ok() const { return boneco_.ok() && mesh_boneco_ != 0; }
+
     void set_camera_arquivo(bool tem, float fov_deg, float aspecto) {
         camera_arquivo_ = tem;
         fov_arquivo_ = fov_deg;
@@ -182,6 +188,12 @@ private:
     std::uint32_t mesh_plano_ = 0;
     std::uint32_t mesh_modelo_ = 0;
     std::vector<ModeloParte> modelo_;
+    ModeloAnimado boneco_;
+    GltfPrimitiva prim_boneco_;
+    std::uint32_t mesh_boneco_ = 0;
+    int no_boneco_ = -1;
+    int skin_boneco_ = -1;
+    float tempo_boneco_ = 0.0f;
     bool camera_arquivo_ = false;
     float fov_arquivo_ = 60.0f;
     float aspecto_arquivo_ = 0.0f;

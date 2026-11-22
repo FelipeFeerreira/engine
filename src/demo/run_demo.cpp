@@ -217,6 +217,7 @@ int run_demo(const DemoOptions& opts) {
         r->begin_target(opts.width, opts.height);
         r->begin_frame();
         r->clear(Color{0.07f, 0.09f, 0.13f, 1.0f});
+        r->desenhar_ceu(Color{0.42f, 0.62f, 0.88f, 1.0f}, Color{0.03f, 0.04f, 0.06f, 1.0f});
         r->begin_3d(cam);
 
         // Chão
@@ -224,18 +225,6 @@ int run_demo(const DemoOptions& opts) {
         chao.model = glm::scale(Mat4(1.0f), Vec3(mundo.area));
         chao.cor = Color{0.20f, 0.27f, 0.16f, 1.0f};  // verde do chão
         r->draw_mesh_instanced(mesh_chao, &chao, 1);
-
-        // Céu em degradê: 8 faixas atrás do nível. Dá profundidade e contraste à cena
-        // (antes o fundo era a cor de clear, chapada).
-        for (int i = 0; i < 8; ++i) {
-            const float t = static_cast<float>(i) / 7.0f;
-            IRenderer::MeshInstance ceu;
-            ceu.model = glm::translate(Mat4(1.0f), Vec3(0.0f, 1.0f + i * 4.5f, -34.0f)) *
-                        glm::scale(Mat4(1.0f), Vec3(60.0f, 2.4f, 1.0f));
-            ceu.cor = Color{0.30f + 0.10f * (1.0f - t), 0.42f + 0.16f * (1.0f - t),
-                            0.58f + 0.22f * (1.0f - t), 1.0f};
-            r->draw_mesh_instanced(mesh_caixa, &ceu, 1);
-        }
 
         // Caixas de obstáculo (mesmo mesh, cores diferentes -> instâncias separadas por
         // material: a cor vai na instância, então saem em uma chamada só se eu agrupar).

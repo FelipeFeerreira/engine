@@ -95,6 +95,20 @@ void main() {
 }
 )GLSL";
 
+const char* kCeuFragmentSrc = R"GLSL(
+#version 460 core
+in vec2 vUV;
+uniform vec3 uCeuTopo;
+uniform vec3 uCeuBase;
+out vec4 oCor;
+void main() {
+    // degradê vertical suave (sem faixas): interpolação contínua de topo a base
+    float t = clamp(vUV.y, 0.0, 1.0);
+    vec3 c = mix(uCeuBase, uCeuTopo, pow(t, 0.85));
+    oCor = vec4(c, 1.0);
+}
+)GLSL";
+
 const char* kPresentFragmentSrc = R"GLSL(
 #version 460 core
 in vec2 vUV;
@@ -162,6 +176,7 @@ uniform int uUsaPBR;
 uniform float uMetallic, uRoughness, uNormalScale;
 uniform float uUVEscala;   // tiling da textura (1 = sem repetir)
 uniform int uPCFTaps;     // 1 = borda dura, 9 = PCF 3x3
+uniform int uPCFRaio;     // raio em texels: 1 = 3x3, 2 = 5x5, 3 = 7x7
 uniform vec3 uEmissivo;
 uniform vec3 uCamPos;
 in vec3 vTangent;
@@ -187,15 +202,18 @@ float fator_sombra() {
     if (uPCFTaps <= 1) {
         return (atual <= texture(uShadowMap, c.xy).r) ? 1.0 : 0.0;
     }
-    // PCF 3x3 = 9 taps
+    // PCF em quadrado de raio uPCFRaio (loop máximo 9x9, com skip)
     float soma = 0.0;
-    for (int dx = -1; dx <= 1; ++dx) {
-        for (int dy = -1; dy <= 1; ++dy) {
+    float total = 0.0;
+    for (int dx = -8; dx <= 8; ++dx) {
+        for (int dy = -8; dy <= 8; ++dy) {
+            if (abs(dx) > uPCFRaio || abs(dy) > uPCFRaio) continue;
             float d = texture(uShadowMap, c.xy + vec2(dx, dy) * texel).r;
             soma += (atual <= d) ? 1.0 : 0.0;
+            total += 1.0;
         }
     }
-    return soma / 9.0;
+    return total > 0.0 ? soma / total : 1.0;
 }
 
 void main() {
@@ -391,6 +409,7 @@ public:
             u3_campos_ = glGetUniformLocation(program3d_, "uCamPos");
             u3_uvescala_ = glGetUniformLocation(program3d_, "uUVEscala");
             u3_pcf_ = glGetUniformLocation(program3d_, "uPCFTaps");
+            u3_pcfraio_ = glGetUniformLocation(program3d_, "uPCFRaio");
             u3_cor4_ = glGetUniformLocation(program3d_, "uCor");
             u3_inst_ = glGetUniformLocation(program3d_, "uInstanciado");
         }
@@ -459,6 +478,27 @@ public:
             glCreateVertexArrays(1, &vao_vazio_);
         }
 
+        // Programa do céu (usado com o shader de vértice da apresentação).
+        {
+            const GLuint vs = compilar(GL_VERTEX_SHADER, kPresentVertexSrc);
+            const GLuint fs = compilar(GL_FRAGMENT_SHADER, kCeuFragmentSrc);
+            if (!vs || !fs) return false;
+            program_ceu_ = glCreateProgram();
+            glAttachShader(program_ceu_, vs);
+            glAttachShader(program_ceu_, fs);
+            glLinkProgram(program_ceu_);
+            GLint ok = 0;
+            glGetProgramiv(program_ceu_, GL_LINK_STATUS, &ok);
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            if (!ok) {
+                ENG_ERROR("render", "programa do ceu nao linkou");
+                return false;
+            }
+            uc_topo_ = glGetUniformLocation(program_ceu_, "uCeuTopo");
+            uc_base_ = glGetUniformLocation(program_ceu_, "uCeuBase");
+        }
+
         glGenQueries(1, &primitives_query_);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -499,6 +539,8 @@ public:
         saida_fbo_ = saida_tex_ = 0;
         if (vao_vazio_) glDeleteVertexArrays(1, &vao_vazio_);
         vao_vazio_ = 0;
+        if (program_ceu_) glDeleteProgram(program_ceu_);
+        program_ceu_ = 0;
         if (program_present_) glDeleteProgram(program_present_);
         program_present_ = 0;
         if (shadow_fbo_) glDeleteFramebuffers(1, &shadow_fbo_);
@@ -900,6 +942,22 @@ public:
         glBindVertexArray(0);
     }
 
+    void desenhar_ceu(const Color& topo, const Color& base) override {
+        if (!program_ceu_ || !vao_vazio_ || !target_fbo_) return;
+        glBindFramebuffer(GL_FRAMEBUFFER, target_fbo_);
+        glViewport(0, 0, target_w_, target_h_);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        glUseProgram(program_ceu_);
+        glUniform3f(uc_topo_, topo.r, topo.g, topo.b);
+        glUniform3f(uc_base_, base.r, base.g, base.b);
+        glBindVertexArray(vao_vazio_);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindVertexArray(0);
+        glDepthMask(GL_TRUE);
+    }
+
     bool apresentar(float exposicao) override {
         if (!program_present_ || !target_tex_ || target_w_ <= 0) return false;
         // Cria/redimensiona o alvo de saída RGBA8 no tamanho do alvo linear.
@@ -946,6 +1004,10 @@ public:
     }
 
     void set_pcf(int taps) override { pcf_taps_ = taps == 1 ? 1 : 9; }
+
+    void set_pcf_raio(int texels) override {
+        pcf_raio_ = texels < 1 ? 1 : (texels > 8 ? 8 : texels);
+    }
 
     void set_ambiente(float valor) override {
         ambiente_ = valor < 0.0f ? 0.0f : (valor > 1.0f ? 1.0f : valor);
@@ -1252,6 +1314,7 @@ private:
         glUniform1f(u3_amb_, ambiente_);
         glUniform1i(u3_temsombra_, shadow_enabled_ ? 1 : 0);
         glUniform1i(u3_pcf_, pcf_taps_);
+        glUniform1i(u3_pcfraio_, pcf_raio_);
         glUniform1f(u3_bias_, 0.0025f);
         glBindTextureUnit(1, shadow_tex_);
         glUniform1i(u3_sombra_, 1);
@@ -1286,7 +1349,7 @@ private:
     }
 
     static constexpr std::size_t max_quads_ = 16384;
-    static constexpr int kShadowSize = 1024;  // faixa inicial; cresce sob demanda
+    static constexpr int kShadowSize = 2048;  // faixa inicial; cresce sob demanda
     std::size_t capacity_quads_ = 0;
     GLsizeiptr vbo_bytes_ = 0;
 
@@ -1329,6 +1392,7 @@ private:
     GLint u3_campos_ = -1;
     GLint u3_uvescala_ = -1;
     GLint u3_pcf_ = -1;
+    GLint u3_pcfraio_ = -1;
     GLint u3_cor4_ = -1;
     GLint u3_inst_ = -1;
     GLint us_inst_ = -1;
@@ -1349,6 +1413,10 @@ private:
     bool ui_ = false;
     float ambiente_ = 0.06f;
     int pcf_taps_ = 9;
+    int pcf_raio_ = 1;
+    GLuint program_ceu_ = 0;
+    GLint uc_topo_ = -1;
+    GLint uc_base_ = -1;
     GLuint program_shadow_ = 0;
     GLint us_model_ = -1;
     GLint us_lightvp_ = -1;

@@ -407,6 +407,7 @@ int run_editor(const EditorOptions& opts) {
     editor.set_meshes(mesh_cubo, mesh_plano);
     editor.set_modelo(partes);
     editor.set_camera_arquivo(cena_gltf.camera.presente, editor_camera_fov, editor_camera_aspecto);
+    editor.carregar_boneco(*renderer, "assets/models/boneco-skin.gltf");
     editor.load_or_default(opts.scene_path);
     FileWatcher asset_watch;
     asset_watch.set_path("assets/atlas.png");

@@ -113,6 +113,13 @@ public:
     virtual void set_ambiente(float valor) { (void)valor; }
     // Taps do PCF da sombra: 1 = uma amostra (borda dura), 9 = 3x3 (borda suave).
     virtual void set_pcf(int taps) { (void)taps; }
+    // Raio do PCF em texels do shadow map (1 = 3x3, 2 = 5x5, 3 = 7x7...).
+    virtual void set_pcf_raio(int texels) { (void)texels; }
+    // Céu em degradê vertical, desenhado no alvo SEM geometria (triângulo de tela cheia,
+    // sem teste de profundidade). Substitui as faixas de quads que apareciam como lajes.
+    virtual void desenhar_ceu(const Color& topo, const Color& base) {
+        (void)topo; (void)base;
+    }
     // Desenho de UI (HUD) DEPOIS do tone map, no alvo de saída em espaço de exibição:
     // begin_ui troca o destino dos sprites; end_ui submete e volta.
     virtual bool begin_ui() { return false; }

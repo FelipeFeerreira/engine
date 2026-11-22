@@ -57,6 +57,7 @@ int run_bench(int objetos, int frames, int largura, int altura, bool instanciado
         return 1;
     }
     r->set_shadow_enabled(sombra);
+    if (const char* pr = std::getenv("ENGINE_PCF_RAIO")) r->set_pcf_raio(std::atoi(pr));
 
     // Mesh: tenta o glTF do repo; se faltar, usa o cubo gerado.
     std::uint32_t mesh = 0;

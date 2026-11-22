@@ -387,6 +387,22 @@ bool Editor::poll_reload() {
     return true;
 }
 
+bool Editor::carregar_boneco(IRenderer& r, const std::string& caminho) {
+    if (!boneco_.carregar(caminho)) return false;
+    const GltfCena cena = load_gltf(caminho);
+    if (!cena.ok || cena.meshes.empty() || cena.meshes[0].primitivas.empty()) return false;
+    prim_boneco_ = cena.meshes[0].primitivas[0];
+    mesh_boneco_ = r.create_mesh(prim_boneco_.mesh);
+    for (const auto& nd : boneco_.nos_com_mesh()) {
+        no_boneco_ = nd.no;
+        skin_boneco_ = nd.skin;
+        break;
+    }
+    ENG_INFO("editor", "boneco animado: %d nos, animacao '%s' (%.2f s), mesh %u",
+             boneco_.nos(), boneco_.nome_animacao().c_str(), boneco_.duracao(), mesh_boneco_);
+    return mesh_boneco_ != 0;
+}
+
 void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
     r.begin_frame();
     r.clear(Color{0.05f, 0.06f, 0.09f, 1.0f});
@@ -401,19 +417,9 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
         const char* dv = std::getenv("ENGINE_CAM_DIST");
         const float dist = dv ? static_cast<float>(std::atof(dv)) : 7.2f;
         camera3d_.orbit(Vec3(0.0f, 0.8f, 0.0f), dist, 35.0f, 24.0f);  // tomada fixa do portfólio
+        // Céu em degradê sem geometria (um triângulo de tela cheia): sem lajes, sem corte.
+        r.desenhar_ceu(Color{0.42f, 0.62f, 0.86f, 1.0f}, Color{0.03f, 0.04f, 0.06f, 1.0f});
         if (r.begin_3d(camera3d_)) {
-            // Céu em degradê atrás da cena (dá profundidade e contraste à vitrine).
-            if (mesh_cubo_ != 0) {
-                for (int i = 0; i < 8; ++i) {
-                    const float t = static_cast<float>(i) / 7.0f;
-                    IRenderer::MeshInstance ceu;
-                    ceu.model = glm::translate(Mat4(1.0f), Vec3(0.0f, 1.0f + i * 5.0f, -30.0f)) *
-                                glm::scale(Mat4(1.0f), Vec3(70.0f, 2.6f, 1.0f));
-                    ceu.cor = Color{0.28f + 0.12f * (1.0f - t), 0.40f + 0.20f * (1.0f - t),
-                                    0.58f + 0.26f * (1.0f - t), 1.0f};
-                    r.draw_mesh_instanced(mesh_cubo_, &ceu, 1);
-                }
-            }
             if (mesh_plano_ != 0) {
                 r.draw_mesh(mesh_plano_, glm::translate(Mat4(1.0f), Vec3(0.0f, -0.5f, 0.0f)),
                             Color{0.24f, 0.30f, 0.17f, 1.0f});
@@ -441,6 +447,16 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
                 giro = glm::rotate(giro, deg_to_rad(tempo_3d_ * 30.0f), Vec3(1.0f, 0.0f, 0.0f));
                 giro = glm::scale(giro, Vec3(1.2f));
                 r.draw_mesh(girando, giro, Color{0.88f, 0.82f, 0.35f, 1.0f});
+            }
+            if (boneco_ok()) {
+                boneco_.avaliar(tempo_boneco_);
+                const MeshData d = boneco_.deformar(prim_boneco_, skin_boneco_, no_boneco_);
+                r.update_mesh(mesh_boneco_, d);
+                IRenderer::MeshInstance mi;
+                mi.model = glm::translate(Mat4(1.0f), Vec3(0.9f, 0.30f, 2.1f)) *
+                           glm::scale(Mat4(1.0f), Vec3(1.5f, 1.5f, 1.5f));
+                mi.cor = Color{0.95f, 0.55f, 0.30f, 1.0f};
+                r.draw_mesh_instanced(mesh_boneco_, &mi, 1);
             }
             if (mesh_cubo_ != 0) {
                 // segundo objeto atrás e ao lado: parte dele fica oculta pelo primeiro
