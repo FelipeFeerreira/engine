@@ -39,7 +39,7 @@ struct Args {
     bool demo = false;
     std::string screenshot;
     std::string editor_modelo = "assets/models/dois-meshes.gltf";
-    float exposicao = 0.80f;
+    float exposicao = 0.80f;  // demo
     std::string screenshot_seq;
     std::string gif_path;
     int gif_fps = 15;

@@ -68,6 +68,7 @@ public:
         float roughness = 0.6f;
         Color emissivo{0.0f, 0.0f, 0.0f, 1.0f};
         float normal_scale = 1.0f;
+        float uv_escala = 1.0f;   // tiling da textura base/relevo (1 = sem repetir)
         std::vector<std::uint8_t> base_rgba;
         int base_w = 0, base_h = 0;
         std::vector<std::uint8_t> mr_rgba;
@@ -110,6 +111,8 @@ public:
     }
     // Ambiente difuso (o "branco" que lava a cena): 0..1.
     virtual void set_ambiente(float valor) { (void)valor; }
+    // Taps do PCF da sombra: 1 = uma amostra (borda dura), 9 = 3x3 (borda suave).
+    virtual void set_pcf(int taps) { (void)taps; }
     // Desenho de UI (HUD) DEPOIS do tone map, no alvo de saída em espaço de exibição:
     // begin_ui troca o destino dos sprites; end_ui submete e volta.
     virtual bool begin_ui() { return false; }

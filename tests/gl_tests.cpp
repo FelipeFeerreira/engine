@@ -954,6 +954,54 @@ void test_gama_e_tonemap(eng::IRenderer& r) {
     r.set_gama(true);
 }
 
+
+// M5/5: suavidade da borda da sombra com 1 tap e com PCF 3x3 (9 taps).
+void test_pcf_borda(eng::IRenderer& r) {
+    const int W = 160, H = 90;
+    const std::uint32_t cubo = r.create_mesh(eng::make_cube_mesh(0.5f));
+    const std::uint32_t plano = r.create_mesh(eng::make_plane_mesh(3.0f, 0.0f));
+    eng::Camera3D cam;
+    cam.set_perspective(55.0f, static_cast<float>(W) / H, 0.1f, 100.0f);
+    cam.orbit(eng::Vec3(0.0f, 0.3f, 0.0f), 6.5f, 130.0f, 28.0f);
+    r.set_shadow_enabled(true);
+    r.set_second_light(0.0f);
+
+    const auto render = [&](int taps) {
+        r.set_pcf(taps);
+        CHECK(r.begin_target(W, H));
+        r.begin_frame();
+        r.clear(eng::kGameClearColor);
+        r.begin_3d(cam);
+        r.draw_mesh(plano, eng::Mat4(1.0f), eng::Color{0.85f, 0.85f, 0.85f, 1.0f});
+        r.draw_mesh(cubo, glm::translate(eng::Mat4(1.0f), eng::Vec3(0.0f, 0.95f, 0.0f)),
+                    eng::Color{0.90f, 0.75f, 0.40f, 1.0f});
+        r.end_3d();
+        r.end_frame();
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(W) * H * 4, 0);
+        CHECK(r.read_region(0, 0, W, H, px.data()));
+        r.end_target();
+        return px;
+    };
+    const auto cru = render(1);
+    const auto pcf = render(9);
+
+    // Conta os níveis intermediários (nem iluminado, nem fundo): a borda do PCF tem mais.
+    const auto meios = [&](const std::vector<std::uint8_t>& px) {
+        long long n = 0;
+        for (int i = 0; i < W * H; ++i) {
+            const int v = px[i * 4];
+            if (v > 25 && v < 120) ++n;  // nem a cor de clear (~13+), nem chão iluminado (~170)
+        }
+        return n;
+    };
+    const long long m1 = meios(cru);
+    const long long m9 = meios(pcf);
+    std::printf("  PCF: 1 tap = %lld px de transicao | 3x3 (9 taps) = %lld px\n", m1, m9);
+    CHECK(m9 > m1);  // a borda com PCF tem mais níveis de transição
+    r.set_pcf(9);
+    r.set_second_light(0.35f);
+}
+
 }  // namespace
 
 int main() {
@@ -1001,6 +1049,7 @@ int main() {
     test_skin_pixels(*r);
     test_pbr_analitico(*r);
     test_gama_e_tonemap(*r);
+    test_pcf_borda(*r);
 
     r->shutdown();
     delete r;

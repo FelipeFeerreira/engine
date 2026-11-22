@@ -13,7 +13,7 @@ bottom. Nothing here is estimated.
 | Measurement | Value | Command |
 |---|---|---|
 | Logic suite (no GPU) | **557/557** | `./build/engine_tests` |
-| GL suite (FBO + `glReadPixels`) | **196/196** | `./build/engine_gl_tests` |
+| GL suite (FBO + `glReadPixels`) | **201/201** | `./build/engine_gl_tests` |
 | Gamma (linear → sRGB) | 0.50 → **188**, 0.18 → **118**, 1.00 → **255**, difference 0 each | `./build/engine_gl_tests` |
 | Tone mapping (ACES) | 8.0 linear at exposure 0.15: **255** without, **236** with; 2.0 gives **177** | `./build/engine_gl_tests` |
 | Image calibration (mean luma / stddev / saturation / clipping) | demo **115 / 42 / 81 / 0.8% (HUD only)**, editor **94 / 47 / 83 / 0%** | `python3 tools/medir_imagem.py docs/img/demo-tonemap.png docs/img/pbr.png` |
@@ -54,6 +54,7 @@ because this desktop cannot capture the screen.
 | [Editor 3D with the textured glTF model](docs/img/editor-3d.png) — 1280x720 | 3.687.468 bytes |
 | [PBR cube (metallic-roughness + normal map)](docs/img/pbr.png) — 1280x720 | 3.687.468 bytes |
 | [Demo with gamma and tone mapping](docs/img/demo-tonemap.png) — 960x540 | 2.074.363 bytes |
+| [Showcase scene in the editor](docs/img/vitrine.png) — 1280x720 | 3.687.468 bytes |
 | [`docs/img/demo.gif`](docs/img/demo.gif) — 480x270, 529 frames, 31.7 s | 3.567.685 bytes |
 
 The PNG encoder uses uncompressed deflate blocks (valid PNG, larger file) because the

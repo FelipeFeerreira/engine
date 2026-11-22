@@ -97,7 +97,7 @@ nesta máquina; o que veio de teste está marcado no `docs/`.
 | Medida | Valor |
 |---|---|
 | Suíte de lógica | **507/507** |
-| Suíte de GL (precisa de display) | **196/196** |
+| Suíte de GL (precisa de display) | **201/201** |
 | Partida completa headless (`--to-end`) | **5x0 em 5.049 ticks** (1 chamada de desenho/frame) |
 | Batch: 10.000 sprites | **1 chamada / 4,47 ms** por frame sem vsync; **10.000 chamadas / 70,87 ms** com `--naive` (mesmos 776.216 px) |
 | Pong no editor (play, 1280x720) | **9.335 px de sprite** (3,24% da caixa), **1 chamada**, mundo **1,121 ms**, blit 0,007 ms, frame 16,171 ms (vsync) |

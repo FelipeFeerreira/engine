@@ -1,6 +1,7 @@
 #include "editor/editor.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 
 #include "core/log.h"
@@ -397,8 +398,22 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
         // painel (o formato do arquivo seria o da tela original).
         const float aspecto = vp_w > 0.0f && vp_h > 0.0f ? vp_w / vp_h : 16.0f / 9.0f;
         camera3d_.set_perspective(camera_arquivo_ ? fov_arquivo_ : 60.0f, aspecto, 0.1f, 100.0f);
-        camera3d_.orbit(Vec3(0.0f, 0.6f, 0.0f), 7.0f, tempo_3d_ * 18.0f, 22.0f);
+        const char* dv = std::getenv("ENGINE_CAM_DIST");
+        const float dist = dv ? static_cast<float>(std::atof(dv)) : 7.2f;
+        camera3d_.orbit(Vec3(0.0f, 0.8f, 0.0f), dist, 35.0f, 24.0f);  // tomada fixa do portfólio
         if (r.begin_3d(camera3d_)) {
+            // Céu em degradê atrás da cena (dá profundidade e contraste à vitrine).
+            if (mesh_cubo_ != 0) {
+                for (int i = 0; i < 8; ++i) {
+                    const float t = static_cast<float>(i) / 7.0f;
+                    IRenderer::MeshInstance ceu;
+                    ceu.model = glm::translate(Mat4(1.0f), Vec3(0.0f, 1.0f + i * 5.0f, -30.0f)) *
+                                glm::scale(Mat4(1.0f), Vec3(70.0f, 2.6f, 1.0f));
+                    ceu.cor = Color{0.28f + 0.12f * (1.0f - t), 0.40f + 0.20f * (1.0f - t),
+                                    0.58f + 0.26f * (1.0f - t), 1.0f};
+                    r.draw_mesh_instanced(mesh_cubo_, &ceu, 1);
+                }
+            }
             if (mesh_plano_ != 0) {
                 r.draw_mesh(mesh_plano_, glm::translate(Mat4(1.0f), Vec3(0.0f, -0.5f, 0.0f)),
                             Color{0.24f, 0.30f, 0.17f, 1.0f});

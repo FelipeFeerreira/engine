@@ -158,6 +158,12 @@ MeshData make_plane_mesh(float half, float y) {
         m.vertices.push_back(1.0f);
         m.vertices.push_back(0.0f);
     }
+    // UV 0..1: o tiling vem do uv_escala do material.
+    for (int i = 0; i < 4; ++i) {
+        m.uvs.push_back(i == 1 || i == 2 ? 1.0f : 0.0f);
+        m.uvs.push_back(i >= 2 ? 1.0f : 0.0f);
+    }
+    calcular_tangentes(m);
     // Vista de cima (de +y), anti-horário.
     m.indices = {0, 3, 2, 2, 1, 0};
     return m;

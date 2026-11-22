@@ -110,6 +110,19 @@ first tone-mapped pass 140.0 / 51.5 / **51.3** / 0.00%; now demo 115.2 / **42.3*
 standard deviation is 2.7 short of 45: its frame is dominated by two large uniform areas, so
 that column is the one sacrificed — a scene change, not a calibration, would fix it.
 
+## M5.6 — the showcase scene
+
+A generated glTF (`tools/gen_vitrine.py`) with a **tiled floor** (256x256 tile texture plus a
+normal map, UVs 0..8) and **8 props / 6 materials** (brushed metal, warm concrete, emissive,
+normal-mapped block, blue metal), two stacked and two tilted, rendered in the editor from a
+fixed portfolio camera (target 0/0.8/0, distance 7.2, yaw 35, pitch 24, fov 60).
+Measured: shadow edge transition pixels **148 with 1 tap against 157 with PCF 3x3 (9 taps)**;
+suites **557/557** and **201/201**; bench 1080p **10.747 ms (93 fps)** with the present pass and
+**4.450 ms (225 fps)** without. The showcase image misses the stddev target (37.7 against 45):
+the floor is more than 60% of the pixels and every prop sits in the same mid-tone band, so the
+histogram has nothing to spread — and the coloured floor needed for saturation is exactly what
+flattens the variance. Scene design, not calibration, is the remaining work.
+
 ## M6 — the playable demo
 
 Level with a floor, five obstacle boxes and six collectibles, player with AABB collision and

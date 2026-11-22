@@ -160,6 +160,8 @@ uniform sampler2D uEmissivoTex;
 uniform int uTemMR, uTemNormal, uTemEmissivo;
 uniform int uUsaPBR;
 uniform float uMetallic, uRoughness, uNormalScale;
+uniform float uUVEscala;   // tiling da textura (1 = sem repetir)
+uniform int uPCFTaps;     // 1 = borda dura, 9 = PCF 3x3
 uniform vec3 uEmissivo;
 uniform vec3 uCamPos;
 in vec3 vTangent;
@@ -182,6 +184,10 @@ float fator_sombra() {
     if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0) return 1.0;
     float atual = c.z - uBias;
     vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
+    if (uPCFTaps <= 1) {
+        return (atual <= texture(uShadowMap, c.xy).r) ? 1.0 : 0.0;
+    }
+    // PCF 3x3 = 9 taps
     float soma = 0.0;
     for (int dx = -1; dx <= 1; ++dx) {
         for (int dy = -1; dy <= 1; ++dy) {
@@ -198,7 +204,7 @@ void main() {
     if (uTemTex == 1) base *= texture(uTex3, vUV).rgb;
     vec3 N = normalize(vNormal);
     if (uUsaPBR == 1 && uTemNormal == 1) {
-        vec3 tn = texture(uNormalTex, vUV).xyz * 2.0 - 1.0;
+        vec3 tn = texture(uNormalTex, vUV * uUVEscala).xyz * 2.0 - 1.0;
         tn.xy *= uNormalScale;
         vec3 T = normalize(vTangent);
         T = normalize(T - N * dot(N, T));
@@ -209,7 +215,7 @@ void main() {
     float rough = uRoughness;
     float metal = uMetallic;
     if (uUsaPBR == 1 && uTemMR == 1) {
-        vec3 mr = texture(uMR, vUV).rgb;
+        vec3 mr = texture(uMR, vUV * uUVEscala).rgb;
         rough *= mr.g;
         metal *= mr.b;
     }
@@ -383,6 +389,8 @@ public:
             u3_temnorm_ = glGetUniformLocation(program3d_, "uTemNormal");
             u3_tememit_ = glGetUniformLocation(program3d_, "uTemEmissivo");
             u3_campos_ = glGetUniformLocation(program3d_, "uCamPos");
+            u3_uvescala_ = glGetUniformLocation(program3d_, "uUVEscala");
+            u3_pcf_ = glGetUniformLocation(program3d_, "uPCFTaps");
             u3_cor4_ = glGetUniformLocation(program3d_, "uCor");
             u3_inst_ = glGetUniformLocation(program3d_, "uInstanciado");
         }
@@ -682,6 +690,7 @@ public:
         m.metallic = d.metallic;
         m.roughness = d.roughness;
         m.normal_scale = d.normal_scale;
+        m.uv_escala = d.uv_escala > 0.0f ? d.uv_escala : 1.0f;
         m.emissivo_cor = d.emissivo;
         const std::uint32_t id = next_material_++;
         materiais_[id] = m;
@@ -936,6 +945,8 @@ public:
         return true;
     }
 
+    void set_pcf(int taps) override { pcf_taps_ = taps == 1 ? 1 : 9; }
+
     void set_ambiente(float valor) override {
         ambiente_ = valor < 0.0f ? 0.0f : (valor > 1.0f ? 1.0f : valor);
     }
@@ -1059,6 +1070,7 @@ private:
     struct MaterialGpu {
         GLuint base = 0, mr = 0, normal = 0, emissivo = 0;
         float metallic = 0.0f, roughness = 0.6f, normal_scale = 1.0f;
+        float uv_escala = 1.0f;
         Color emissivo_cor{0.0f, 0.0f, 0.0f, 1.0f};
     };
 
@@ -1141,6 +1153,7 @@ private:
                 glUniform1f(u3_metal_, m.metallic);
                 glUniform1f(u3_rough_, m.roughness);
                 glUniform1f(u3_nscale_, m.normal_scale);
+                glUniform1f(u3_uvescala_, m.uv_escala);
                 glUniform3f(u3_emissivo_, m.emissivo_cor.r, m.emissivo_cor.g, m.emissivo_cor.b);
                 glUniform1i(u3_temmr_, m.mr != 0 ? 1 : 0);
                 glUniform1i(u3_temnorm_, m.normal != 0 ? 1 : 0);
@@ -1238,6 +1251,7 @@ private:
         glUniform1f(u3_luz2_, luz2_);
         glUniform1f(u3_amb_, ambiente_);
         glUniform1i(u3_temsombra_, shadow_enabled_ ? 1 : 0);
+        glUniform1i(u3_pcf_, pcf_taps_);
         glUniform1f(u3_bias_, 0.0025f);
         glBindTextureUnit(1, shadow_tex_);
         glUniform1i(u3_sombra_, 1);
@@ -1313,6 +1327,8 @@ private:
     GLint u3_temnorm_ = -1;
     GLint u3_tememit_ = -1;
     GLint u3_campos_ = -1;
+    GLint u3_uvescala_ = -1;
+    GLint u3_pcf_ = -1;
     GLint u3_cor4_ = -1;
     GLint u3_inst_ = -1;
     GLint us_inst_ = -1;
@@ -1332,6 +1348,7 @@ private:
     bool gama_ = true;
     bool ui_ = false;
     float ambiente_ = 0.06f;
+    int pcf_taps_ = 9;
     GLuint program_shadow_ = 0;
     GLint us_model_ = -1;
     GLint us_lightvp_ = -1;
