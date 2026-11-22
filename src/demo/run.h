@@ -19,7 +19,8 @@ struct DemoOptions {
     std::string seq_prefixo;     // grava N PNG seguidos (prefixo-0001.png ...)
     std::string gif;             // grava GIF animado direto do render
     int gif_fps = 15;            // quadros por segundo do GIF
-    int frames = 0;              // quantos quadros gravar (0 = até o fim)
+    int frames = 0;
+    float exposicao = 0.80f;              // quantos quadros gravar (0 = até o fim)
 };
 
 int run_demo(const DemoOptions& opts);

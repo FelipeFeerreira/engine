@@ -63,6 +63,7 @@ int run_demo(const DemoOptions& opts) {
         return 1;
     }
 
+    r->set_ambiente(0.03f);  // ambiente quase zero: era o branco que lavava a cor
     // ---- cena: chão, caixas de obstáculo, jogador e itens de coleta ----
     DemoWorld mundo;
     mundo.reset(6);
@@ -161,6 +162,7 @@ int run_demo(const DemoOptions& opts) {
              opts.finish ? "sim" : "nao");
 
     const float dt = 1.0f / 60.0f;
+    const float EXPOSICAO = opts.exposicao;
     const long long teto = opts.to_end ? 60LL * 300 : opts.ticks;
     int frames = 0;
     long long ticks = 0;
@@ -220,8 +222,20 @@ int run_demo(const DemoOptions& opts) {
         // Chão
         IRenderer::MeshInstance chao;
         chao.model = glm::scale(Mat4(1.0f), Vec3(mundo.area));
-        chao.cor = Color{0.30f, 0.34f, 0.38f, 1.0f};
+        chao.cor = Color{0.20f, 0.27f, 0.16f, 1.0f};  // verde do chão
         r->draw_mesh_instanced(mesh_chao, &chao, 1);
+
+        // Céu em degradê: 8 faixas atrás do nível. Dá profundidade e contraste à cena
+        // (antes o fundo era a cor de clear, chapada).
+        for (int i = 0; i < 8; ++i) {
+            const float t = static_cast<float>(i) / 7.0f;
+            IRenderer::MeshInstance ceu;
+            ceu.model = glm::translate(Mat4(1.0f), Vec3(0.0f, 1.0f + i * 4.5f, -34.0f)) *
+                        glm::scale(Mat4(1.0f), Vec3(60.0f, 2.4f, 1.0f));
+            ceu.cor = Color{0.30f + 0.10f * (1.0f - t), 0.42f + 0.16f * (1.0f - t),
+                            0.58f + 0.22f * (1.0f - t), 1.0f};
+            r->draw_mesh_instanced(mesh_caixa, &ceu, 1);
+        }
 
         // Caixas de obstáculo (mesmo mesh, cores diferentes -> instâncias separadas por
         // material: a cor vai na instância, então saem em uma chamada só se eu agrupar).
@@ -269,13 +283,38 @@ int run_demo(const DemoOptions& opts) {
         if (!itens.empty()) r->draw_mesh_instanced(mesh_item, itens.data(), itens.size());
         r->end_3d();
         const double m3d = now_ms();
+        const double fim_3d = m3d;
+        (void)fim_3d;
+        const double m1 = now_ms();
+        ms_hud += m1 - m3d;
 
-        // ---- HUD em tela: mesma passada 2D (sprites) do resto da engine ----
-        Camera2D tela(static_cast<float>(opts.width), static_cast<float>(opts.height));
-        r->set_camera(tela);
+        // Captura: no FBO, depois do HUD (o PNG sai com o HUD desenhado).
+        bool capturar = false;
+        if (!opts.screenshot.empty()) {
+            if (opts.shot == 1) {
+                capturar = (frames == 3);                       // tela de início
+            } else if (opts.shot == 2) {
+                capturar = (mundo.coletados() >= 3 && frames > 3);  // jogando com 3/6
+            } else if (opts.shot == 3) {
+                capturar = (estado == Estado::Fim && frames > 3);
+            } else {
+                capturar = false;
+            }
+        }
+        // end_frame() é quem submete o lote 2D, então a captura tem de vir depois dele.
+        n_hud++;
+        profiler.set_render_ms(m1 - m0);
+        r->end_frame();
+        r->apresentar(EXPOSICAO);  // exposição + ACES + gama sRGB
+
+        // HUD DEPOIS da apresentação: desenhado no alvo de saída, em espaço de exibição
+        // (o texto não passa pelo tone map, então branco sai branco).
+        if (r->begin_ui()) {
+            Camera2D tela(static_cast<float>(opts.width), static_cast<float>(opts.height));
+            r->set_camera(tela);
         const float topo = static_cast<float>(opts.height) * 0.5f - 28.0f;
         const float esq = -static_cast<float>(opts.width) * 0.5f + 24.0f;
-        const Color branco{0.95f, 0.97f, 1.0f, 1.0f};
+        const Color branco{1.0f, 1.0f, 1.0f, 1.0f};
         const Color amarelo{1.0f, 0.85f, 0.35f, 1.0f};
         char linha[128];
         if (estado == Estado::Jogando) {
@@ -305,27 +344,8 @@ int run_demo(const DemoOptions& opts) {
                        Vec2(-fonte.largura(dica, 20.0f) * 0.5f, -20.0f), 20.0f, branco,
                        tex_fonte);
         }
-        const double m1 = now_ms();
-        ms_hud += m1 - m3d;
-
-        // Captura: no FBO, depois do HUD (o PNG sai com o HUD desenhado).
-        bool capturar = false;
-        if (!opts.screenshot.empty()) {
-            if (opts.shot == 1) {
-                capturar = (frames == 3);                       // tela de início
-            } else if (opts.shot == 2) {
-                capturar = (mundo.coletados() >= 3 && frames > 3);  // jogando com 3/6
-            } else if (opts.shot == 3) {
-                capturar = (estado == Estado::Fim && frames > 3);
-            } else {
-                capturar = false;
-            }
+            r->end_ui();
         }
-        // end_frame() é quem submete o lote 2D, então a captura tem de vir depois dele.
-        n_hud++;
-        profiler.set_render_ms(m1 - m0);
-        r->end_frame();
-        r->apresentar(1.0f);  // exposição 1 + ACES + gama sRGB
         // Sequência de PNG / GIF: DEPOIS do end_frame, que é quem submete o lote 2D do HUD.
         if (gravando && ler_rgba(*r, opts.width, opts.height, pixels)) {
             if (gif.aberto()) {

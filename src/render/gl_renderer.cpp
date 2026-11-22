@@ -936,6 +936,31 @@ public:
         return true;
     }
 
+    void set_ambiente(float valor) override {
+        ambiente_ = valor < 0.0f ? 0.0f : (valor > 1.0f ? 1.0f : valor);
+    }
+
+    bool begin_ui() override {
+        if (!apresentado_ || !saida_fbo_) return false;
+        glBindFramebuffer(GL_FRAMEBUFFER, saida_fbo_);
+        glViewport(0, 0, saida_w_, saida_h_);
+        batch_.begin();
+        ui_ = true;
+        return true;
+    }
+
+    void end_ui() override {
+        if (!ui_) return;
+        ui_ = false;
+        // Só submete o lote 2D no alvo de saída; stats/query do frame continuam intactos.
+        const int guarda = draw_calls_frame_;
+        batch_.end();
+        emit_draws();
+        draw_calls_frame_ = guarda;
+        glBindFramebuffer(GL_FRAMEBUFFER, target_fbo_);
+        glViewport(0, 0, target_w_, target_h_);
+    }
+
     void set_tonemap(bool ligado) override { tonemap_ = ligado; }
     void set_gama(bool ligado) override { gama_ = ligado; }
     bool tonemap_ativo() const { return tonemap_; }
@@ -1211,7 +1236,7 @@ private:
         glUniform3f(u3_campos_, olho.x, olho.y, olho.z);
         glUniform3f(u3_luz2dir_, 0.35f, -0.5f, -1.0f);  // segunda luz, da frente
         glUniform1f(u3_luz2_, luz2_);
-        glUniform1f(u3_amb_, 0.22f);
+        glUniform1f(u3_amb_, ambiente_);
         glUniform1i(u3_temsombra_, shadow_enabled_ ? 1 : 0);
         glUniform1f(u3_bias_, 0.0025f);
         glBindTextureUnit(1, shadow_tex_);
@@ -1305,6 +1330,8 @@ private:
     bool apresentado_ = false;
     bool tonemap_ = true;
     bool gama_ = true;
+    bool ui_ = false;
+    float ambiente_ = 0.06f;
     GLuint program_shadow_ = 0;
     GLint us_model_ = -1;
     GLint us_lightvp_ = -1;

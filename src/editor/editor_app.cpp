@@ -400,7 +400,8 @@ int run_editor(const EditorOptions& opts) {
         ENG_WARN("editor", "glTF nao carregou: %s", cena_gltf.erro.c_str());
     }
 
-    const float exposicao = 1.0f;
+    const float exposicao = opts.exposicao;
+    renderer->set_ambiente(0.03f);
     Editor editor;
     editor.set_atlas(atlas);
     editor.set_meshes(mesh_cubo, mesh_plano);

@@ -18,11 +18,11 @@ void DemoWorld::reset(int n_itens) {
 
     // Obstáculos: caixas fixas (nada de aleatório: mesma cena em toda execução).
     caixas_ = {
-        {Vec3(3.0f, 0.75f, 3.0f), Vec3(1.2f, 0.75f, 1.2f), Color{0.60f, 0.45f, 0.35f, 1.0f}},
-        {Vec3(-3.5f, 0.75f, 2.0f), Vec3(1.0f, 0.75f, 1.6f), Color{0.55f, 0.55f, 0.60f, 1.0f}},
-        {Vec3(0.0f, 0.75f, -4.0f), Vec3(2.5f, 0.75f, 0.8f), Color{0.50f, 0.60f, 0.55f, 1.0f}},
-        {Vec3(-4.5f, 0.75f, -3.5f), Vec3(0.9f, 0.75f, 0.9f), Color{0.62f, 0.50f, 0.40f, 1.0f}},
-        {Vec3(5.0f, 0.75f, -2.0f), Vec3(0.8f, 0.75f, 2.2f), Color{0.55f, 0.48f, 0.58f, 1.0f}},
+        {Vec3(3.0f, 0.75f, 3.0f), Vec3(1.2f, 0.75f, 1.2f), Color{0.80f, 0.42f, 0.16f, 1.0f}},
+        {Vec3(-3.5f, 0.75f, 2.0f), Vec3(1.0f, 0.75f, 1.6f), Color{0.20f, 0.40f, 0.85f, 1.0f}},
+        {Vec3(0.0f, 0.75f, -4.0f), Vec3(2.5f, 0.75f, 0.8f), Color{0.30f, 0.70f, 0.28f, 1.0f}},
+        {Vec3(-4.5f, 0.75f, -3.5f), Vec3(0.9f, 0.75f, 0.9f), Color{0.85f, 0.25f, 0.22f, 1.0f}},
+        {Vec3(5.0f, 0.75f, -2.0f), Vec3(0.8f, 0.75f, 2.2f), Color{0.55f, 0.22f, 0.75f, 1.0f}},
     };
 
     // Itens de coleta: posições fixas, de propósito fora das caixas.

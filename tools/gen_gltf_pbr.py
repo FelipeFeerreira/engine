@@ -71,7 +71,7 @@ def texturas():
     base, mr, normal = [], [], []
     for y in range(4):
         for x in range(4):
-            claro = (200, 200, 205) if (x + y) % 2 == 0 else (90, 95, 105)
+            claro = (240, 150, 40) if (x + y) % 2 == 0 else (30, 120, 195)
             base.append(claro)
             if x < 2:
                 mr.append((0, int(0.15 * 255), 0))       # G = roughness, B = metallic

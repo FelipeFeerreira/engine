@@ -108,6 +108,12 @@ public:
         (void)exposicao;
         return false;
     }
+    // Ambiente difuso (o "branco" que lava a cena): 0..1.
+    virtual void set_ambiente(float valor) { (void)valor; }
+    // Desenho de UI (HUD) DEPOIS do tone map, no alvo de saída em espaço de exibição:
+    // begin_ui troca o destino dos sprites; end_ui submete e volta.
+    virtual bool begin_ui() { return false; }
+    virtual void end_ui() {}
     virtual void set_tonemap(bool ligado) { (void)ligado; }
     virtual void set_gama(bool ligado) { (void)ligado; }
     // Lê a imagem APRESENTADA (8 bits, pós tone mapping e gama). É o que vai para o PNG.

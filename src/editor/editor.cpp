@@ -401,7 +401,7 @@ void Editor::draw_world(IRenderer& r, float vp_w, float vp_h) {
         if (r.begin_3d(camera3d_)) {
             if (mesh_plano_ != 0) {
                 r.draw_mesh(mesh_plano_, glm::translate(Mat4(1.0f), Vec3(0.0f, -0.5f, 0.0f)),
-                            Color{0.42f, 0.45f, 0.50f, 1.0f});
+                            Color{0.24f, 0.30f, 0.17f, 1.0f});
             }
             // Modelo carregado de glTF: todas as partes, cada uma com a cor do arquivo.
             if (!modelo_.empty()) {

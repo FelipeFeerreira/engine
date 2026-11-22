@@ -798,6 +798,7 @@ void test_pbr_analitico(eng::IRenderer& r) {
     cam.orbit(eng::Vec3(0.0f, 0.0f, 0.0f), 5.0f, 0.0f, 0.0f);  // olho em (0,0,5)
     r.set_shadow_enabled(false);
     r.set_second_light(0.0f);
+    r.set_ambiente(0.22f);  // a conta à mão deste teste usa ambiente 0,22
     r.set_light(eng::Vec3(0.0f, 0.0f, -1.0f), eng::Color{1.0f, 1.0f, 1.0f, 1.0f});  // luz do +z
 
     const auto render_material = [&](float metallic, float roughness,
@@ -875,6 +876,7 @@ void test_pbr_analitico(eng::IRenderer& r) {
     CHECK(e_liso.especular > e_rugoso.especular * 3.0f);
 
     r.set_second_light(0.35f);
+    r.set_ambiente(0.03f);  // valor calibrado do jogo
     r.set_light(eng::Vec3(-0.55f, -1.0f, -0.35f), eng::Color{1.0f, 1.0f, 1.0f, 1.0f});
     r.set_shadow_enabled(true);
 }

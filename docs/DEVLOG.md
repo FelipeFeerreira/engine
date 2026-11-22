@@ -96,6 +96,20 @@ Cost, measured: the PBR shader alone took the 1080p bench from 3.920 ms to 4.297
 and the present pass costs **+6.5 ms** at 1080p (10.937 ms with it, 4.435 ms with
 `ENGINE_SEM_APRESENTAR=1`) — still 91 fps, but it is the most expensive thing in the frame now.
 
+## M5.5 — calibrating the image
+
+Correct math, wrong picture: exposure 1.0 with a constant 0.22 diffuse ambient washed the
+colours out (mean HSV saturation fell from 83 to 51 on the OpenCV scale). Calibration:
+ambient **0.22 → 0.03**, exposure **0.80** in the demo and **0.85** in the editor, a graded sky
+(8 bands) and more saturated scene colours; the HUD moved to a pass **after** tone mapping so
+white stays 255.
+Measured (mean luma / stddev / saturation OpenCV / clipping): before 60.3 / 41.5 / 83.5 / 0.80%;
+first tone-mapped pass 140.0 / 51.5 / **51.3** / 0.00%; now demo 115.2 / **42.3** / 80.6 / 0.80%
+(HUD only, scene 0.00%) and editor 93.9 / **47.0** / 82.6 / 0.00%
+(`python3 tools/medir_imagem.py docs/img/demo-tonemap.png docs/img/pbr.png`). The demo's
+standard deviation is 2.7 short of 45: its frame is dominated by two large uniform areas, so
+that column is the one sacrificed — a scene change, not a calibration, would fix it.
+
 ## M6 — the playable demo
 
 Level with a floor, five obstacle boxes and six collectibles, player with AABB collision and

@@ -39,6 +39,7 @@ struct Args {
     bool demo = false;
     std::string screenshot;
     std::string editor_modelo = "assets/models/dois-meshes.gltf";
+    float exposicao = 0.80f;
     std::string screenshot_seq;
     std::string gif_path;
     int gif_fps = 15;
@@ -97,6 +98,8 @@ Args parse_args(int argc, char** argv) {
             a.demo = true;
         } else if (std::strcmp(t, "--screenshot") == 0 && i + 1 < argc) {
             a.screenshot = argv[++i];
+        } else if (std::strcmp(t, "--exposicao") == 0 && i + 1 < argc) {
+            a.exposicao = static_cast<float>(std::atof(argv[++i]));
         } else if (std::strcmp(t, "--modelo") == 0 && i + 1 < argc) {
             a.editor_modelo = argv[++i];
         } else if (std::strcmp(t, "--screenshot-seq") == 0 && i + 1 < argc) {
@@ -220,6 +223,7 @@ int main(int argc, char** argv) {
         o.gif = args.gif_path;
         o.gif_fps = args.gif_fps;
         o.frames = args.editor_frames;
+        o.exposicao = args.exposicao;
         if (!o.seq_prefixo.empty() || !o.gif.empty()) {
             o.ticks = args.game_ticks > 0 ? args.game_ticks : 100000;
             o.to_end = true;
@@ -259,6 +263,7 @@ int main(int argc, char** argv) {
         opts.scene_path = args.editor_scene;
         opts.screenshot = args.screenshot;
         opts.modelo = args.editor_modelo;
+        opts.exposicao = args.exposicao;
         opts.width = args.editor_w;
         opts.height = args.editor_h;
         const int rc = eng::run_editor(opts);

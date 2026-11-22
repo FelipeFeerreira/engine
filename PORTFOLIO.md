@@ -16,6 +16,7 @@ bottom. Nothing here is estimated.
 | GL suite (FBO + `glReadPixels`) | **196/196** | `./build/engine_gl_tests` |
 | Gamma (linear → sRGB) | 0.50 → **188**, 0.18 → **118**, 1.00 → **255**, difference 0 each | `./build/engine_gl_tests` |
 | Tone mapping (ACES) | 8.0 linear at exposure 0.15: **255** without, **236** with; 2.0 gives **177** | `./build/engine_gl_tests` |
+| Image calibration (mean luma / stddev / saturation / clipping) | demo **115 / 42 / 81 / 0.8% (HUD only)**, editor **94 / 47 / 83 / 0%** | `python3 tools/medir_imagem.py docs/img/demo-tonemap.png docs/img/pbr.png` |
 | PBR vs hand computation (GGX) | metal 0/rough 0.3: expected **234**, measured **234**; metal 1/rough 0.8: expected **50**, measured **50** | `./build/engine_gl_tests` |
 | Normal map and roughness attenuation | 45-degree normal: expected **111**, measured **111**; roughness 0.2 → **255**, 0.9 → **135** | `./build/engine_gl_tests` |
 | 3D bench, 1920x1080, 200 objects, one draw each | **400 draw calls, 10.937 ms/frame (91 fps)** with present pass; **4.435 ms (226 fps)** with it off | `./build/engine bench 200 --frames 40` (and `ENGINE_SEM_APRESENTAR=1`) |
@@ -53,6 +54,7 @@ because this desktop cannot capture the screen.
 | [Editor 3D with the textured glTF model](docs/img/editor-3d.png) — 1280x720 | 3.687.468 bytes |
 | [PBR cube (metallic-roughness + normal map)](docs/img/pbr.png) — 1280x720 | 3.687.468 bytes |
 | [Demo with gamma and tone mapping](docs/img/demo-tonemap.png) — 960x540 | 2.074.363 bytes |
+| [`docs/img/demo.gif`](docs/img/demo.gif) — 480x270, 529 frames, 31.7 s | 3.567.685 bytes |
 
 The PNG encoder uses uncompressed deflate blocks (valid PNG, larger file) because the
 machine has the zlib runtime but not its development headers.
@@ -62,7 +64,8 @@ machine has the zlib runtime but not its development headers.
 - **Materials**: glTF PBR metallic-roughness (`baseColorTexture`, `metallicRoughnessTexture`,
   `normalTexture` with tangents from UVs, `emissiveFactor`), GGX + Smith + Schlick Fresnel,
   single-scatter, one directional shadow-casting light plus a diffuse fill; linear HDR
-  (RGBA16F) pipeline with exposure, ACES tone mapping and exact sRGB output.
+  (RGBA16F) pipeline with exposure, ACES tone mapping, exact sRGB output, and the HUD drawn
+  after tone mapping in display space.
 - **Rendering**: sprite batch with layer/texture sorting, atlas textures, sprite rotation,
   camera 2D; 3D meshes (VAO/VBO), instancing (matrix + colour + texture per instance),
   directional light with a 1024x1024 PCF 3x3 shadow map, per-object material colour and
