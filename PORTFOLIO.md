@@ -19,7 +19,7 @@ bottom. Nothing here is estimated.
 | Image calibration (mean luma / stddev / saturation / clipping) | demo **115 / 42 / 81 / 0.8% (HUD only)**, editor **94 / 47 / 83 / 0%** | `python3 tools/medir_imagem.py docs/img/demo-tonemap.png docs/img/pbr.png` |
 | PBR vs hand computation (GGX) | metal 0/rough 0.3: expected **234**, measured **234**; metal 1/rough 0.8: expected **50**, measured **50** | `./build/engine_gl_tests` |
 | Normal map and roughness attenuation | 45-degree normal: expected **111**, measured **111**; roughness 0.2 → **255**, 0.9 → **135** | `./build/engine_gl_tests` |
-| 3D bench, 1920x1080, 200 objects, one draw each | **400 draw calls, 10.937 ms/frame (91 fps)** with present pass; **4.435 ms (226 fps)** with it off | `./build/engine bench 200 --frames 40` (and `ENGINE_SEM_APRESENTAR=1`) |
+| 3D bench, 1920x1080, 200 objects, one draw each | **400 draw calls, ~11.0 ms/frame (91 fps)** with the present pass; **~10.7 ms (97 fps)** with it off (machine noise +-20%) | `./build/engine bench 200 --frames 40` (and `ENGINE_SEM_APRESENTAR=1`) |
 | Same scene, instanced | **2 draw calls, 2.688 ms/frame** | `./build/engine bench 200 --frames 40 --instanced` |
 | Directional shadow map cost (same bench, shadow off) | 200 calls, **2.088 ms** → shadow ≈ **+3.16 ms** | `./build/engine bench 200 --frames 40 --no-shadow` |
 | Demo, 1280x720, offscreen | **15 draw calls, 3.308 ms/frame (302 fps)**, HUD 0.009 ms | `./build/engine demo --headless 20000 --to-end` |
@@ -55,7 +55,8 @@ because this desktop cannot capture the screen.
 | [PBR cube (metallic-roughness + normal map)](docs/img/pbr.png) — 1280x720 | 3.687.468 bytes |
 | [Demo with gamma and tone mapping](docs/img/demo-tonemap.png) — 960x540 | 2.074.363 bytes |
 | [Showcase scene in the editor](docs/img/vitrine.png) — 1280x720 | 3.687.468 bytes |
-| [`docs/img/demo.gif`](docs/img/demo.gif) — 480x270, 529 frames, 31.7 s | 3.567.685 bytes |
+| Shadow penumbra by PCF radius | 0.00 px at 1 tap, 2.21 px at radius 3, **8.91 px at radius 8 (11.93x)** |
+| [`docs/img/demo.gif`](docs/img/demo.gif) — 480x270, 529 frames, 31.7 s | 3.689.749 bytes |
 
 The PNG encoder uses uncompressed deflate blocks (valid PNG, larger file) because the
 machine has the zlib runtime but not its development headers.

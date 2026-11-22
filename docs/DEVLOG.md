@@ -161,3 +161,31 @@ palette) from the rendered frames — no screen recorder
 | GitHub remote | The repository is local; publishing is the owner's decision, not a technical gap. |
 
 Machine: Ubuntu 26.04, Intel UHD 630 (integrated), Mesa 26.0.8, g++ 15.2.0, `RelWithDebInfo`.
+
+## M5.7 — Sky, penumbra and the exposure pass (21/11)
+
+The sky was drawing eight quads that read as white slabs; it is now one full-screen
+triangle with a continuous gradient, no depth test or write, drawn before the 3D pass.
+The largest jump between neighbouring scanlines in the sky area fell from **174 to 1**.
+
+Darkening the gradient top (0.42/0.62/0.86 -> 0.20/0.30/0.45) cost the calibrated
+exposure, so the defaults moved to **0.70** (demo) and **1.05** (editor). Measured on the
+generated images: showcase scene mean **114.1**, stdev 56.9, saturation 99.4, clipping 0%;
+demo mean **122.3**, stdev 35.6, saturation 83.9, clipping 0.8% (HUD text only).
+
+The PCF loop was a fixed -8..8 square with a `continue` (289 texels every sample); it is
+now two nested loops bounded by the radius, with `set_luz_ortho()` and
+`ENGINE_SHADOW_MAPA` exposed for measurement. Isolated penumbra test, ortho +-8, texel
+0.0078: **1 tap = 0.00 px**, 9 taps radius 1 = **0.75 px**, radius 3 = **2.21 px**,
+radius 8 = **8.91 px** — **11.93x** over radius 1. At radius 8 the 17x17 window covers
+most of the blob, so that width is an upper bound.
+
+Shadow map stays at **2048**: at 400 draw calls in 1080p the medians are 10.69 ms (1024),
+11.05 ms (2048) and 11.94 ms (4096), so 2048 buys quality for ~3% over 1024.
+
+Suites: **557** logic, **208** GL. Demo 6/6 in 499 ticks, Pong 5x0.
+
+Open defect: the skinned character draws **0.78 world units** wide instead of the 2.7 its
+mesh holds (111 px against ~383). The animation clock is fixed and proven (6,219 px change
+between frame 18 and 90), so this is a transform/scale bug, not the clock. Not claimed as
+fixed.
