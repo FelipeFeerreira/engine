@@ -46,7 +46,7 @@ struct EditorOptions {
     std::string scene_path = "assets/scenes/demo.json";
     std::string screenshot;      // captura a janela no último frame (vazio = não)
     std::string modelo = "assets/models/dois-meshes.gltf";
-    float exposicao = 1.15f;  // cena 3D do editor
+    float exposicao = 1.05f;  // cena 3D do editor (céu escuro de M5/6b)
     int width = 1400;
     int height = 860;
 };

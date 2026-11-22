@@ -217,7 +217,7 @@ int run_demo(const DemoOptions& opts) {
         r->begin_target(opts.width, opts.height);
         r->begin_frame();
         r->clear(Color{0.07f, 0.09f, 0.13f, 1.0f});
-        r->desenhar_ceu(Color{0.42f, 0.62f, 0.88f, 1.0f}, Color{0.03f, 0.04f, 0.06f, 1.0f});
+        r->desenhar_ceu(Color{0.20f, 0.30f, 0.45f, 1.0f}, Color{0.03f, 0.04f, 0.06f, 1.0f});
         r->begin_3d(cam);
 
         // Chão
