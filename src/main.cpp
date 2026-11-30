@@ -282,6 +282,17 @@ int main(int argc, char** argv) {
         opts.windowed = args.janela;
         opts.ticks = args.game_headless ? args.game_ticks : 600;
         opts.play_to_end = args.game_to_end;
+        opts.width = args.demo_w;
+        opts.height = args.demo_h;
+        opts.gif = args.gif_path;
+        opts.seq_prefixo = args.screenshot_seq;
+        opts.gif_fps = args.gif_fps;
+        opts.frames_max = args.editor_frames;
+        opts.exposicao = args.exposicao;
+        if (!opts.gif.empty() || !opts.seq_prefixo.empty()) {
+            opts.play_to_end = true;  // grava a partida inteira (ou até frames_max)
+            opts.ticks = 100000;
+        }
         const int rc = eng::run_game(opts);
         eng::log_close();
         return rc;

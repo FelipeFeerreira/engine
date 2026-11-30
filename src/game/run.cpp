@@ -1,6 +1,11 @@
 #include "game/run.h"
 
+#if defined(ENGINE_HAVE_SDL3)
+#include <SDL3/SDL.h>
+#endif
+
 #include <cstdio>
+#include <vector>
 
 #include "core/arena.h"
 #include "core/log.h"
@@ -10,6 +15,9 @@
 #include "platform/platform.h"
 #include "render/IRenderer.h"
 #include "render/atlas.h"
+#include "render/capture.h"
+#include "render/gif.h"
+#include "render/png.h"
 
 namespace eng {
 namespace {
@@ -32,6 +40,41 @@ bool load_game_atlas(AtlasImage& atlas) {
 }  // namespace
 
 int run_game(const GameOptions& opts) {
+    const bool gravando = !opts.gif.empty() || !opts.seq_prefixo.empty();
+#if defined(ENGINE_HAVE_SDL3)
+    SDL_Window* janela = nullptr;
+    SDL_GLContext ctx = nullptr;
+    if (gravando) {
+        // Alvo offscreen: janela escondida só para ter contexto GL, como na demo.
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            ENG_ERROR("game", "SDL_Init falhou para gravar: %s", SDL_GetError());
+            return 1;
+        }
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
+        janela = SDL_CreateWindow("pong", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        if (!janela) {
+            ENG_ERROR("game", "SDL_CreateWindow falhou: %s", SDL_GetError());
+            SDL_Quit();
+            return 1;
+        }
+        ctx = SDL_GL_CreateContext(janela);
+        if (!ctx) {
+            ENG_ERROR("game", "sem contexto GL: %s", SDL_GetError());
+            SDL_DestroyWindow(janela);
+            SDL_Quit();
+            return 1;
+        }
+        SDL_GL_SetSwapInterval(0);
+    }
+#else
+    if (gravando) {
+        ENG_ERROR("game", "gravacao precisa de um build com SDL3 (ENGINE_HAVE_SDL3)");
+        return 1;
+    }
+#endif
+
     IPlatform* platform = opts.windowed ? create_sdl3_platform()
                                         : create_headless_platform(static_cast<int>(opts.ticks));
     if (!platform) {
@@ -45,7 +88,8 @@ int run_game(const GameOptions& opts) {
     }
     platform->set_vsync(opts.windowed);
 
-    IRenderer* renderer = opts.windowed ? create_gl_renderer() : create_null_renderer();
+    IRenderer* renderer = (opts.windowed || gravando) ? create_gl_renderer()
+                                                     : create_null_renderer();
     if (!renderer) {
         ENG_ERROR("game", "sem backend de render para o modo pedido");
         platform->shutdown();
@@ -74,6 +118,13 @@ int run_game(const GameOptions& opts) {
 
     std::FILE* csv = std::fopen("logs/frame.csv", "w");
     Profiler profiler(csv);
+
+    GifWriter gif;
+    std::vector<std::uint8_t> pixels;
+    int gravados = 0;
+    if (!opts.gif.empty() && !gif.abrir(opts.gif, opts.width, opts.height, opts.gif_fps)) {
+        ENG_ERROR("game", "nao consegui abrir o GIF %s", opts.gif.c_str());
+    }
 
     ENG_INFO("game", "jogo: %s | atlas %s | alvo %d pontos | headless %lld ticks",
              renderer->name(), do_png ? "PNG" : "procedural", world.target_score, opts.ticks);
@@ -118,23 +169,43 @@ int run_game(const GameOptions& opts) {
         profiler.set_tick_ms(now_ms() - t0);
 
         const double r0 = now_ms();
+        if (gravando) renderer->begin_target(opts.width, opts.height);
         renderer->begin_frame();
         renderer->clear(Color{0.03f, 0.04f, 0.07f, 1.0f});
         renderer->set_camera(camera);
         draw_pong(*renderer, world, assets);
         renderer->end_frame();
+        if (gravando) {
+            renderer->apresentar(opts.exposicao);
+            if (ler_rgba(*renderer, opts.width, opts.height, pixels)) {
+                if (gif.aberto()) {
+                    gif.quadro(pixels.data());
+                } else {
+                    char nome[512];
+                    std::snprintf(nome, sizeof nome, "%s%04d.png", opts.seq_prefixo.c_str(),
+                                  gravados + 1);
+                    write_png(nome, opts.width, opts.height, pixels.data());
+                }
+                ++gravados;
+            }
+        }
         profiler.set_render_ms(now_ms() - r0);
         profiler.set_counters(renderer->stats().draw_calls,
                               static_cast<int>(renderer->stats().sprites));
         profiler.set_memory_kb(static_cast<long>(frame_arena.used() / 1024));
 
         platform->pump(input);
-        platform->present();
+        if (gravando) {
+            renderer->end_target();
+        } else {
+            platform->present();
+        }
         frame_arena.reset();
         profiler.end_frame();
         ++frames;
 
         if (opts.play_to_end && world.phase() == PongPhase::Over) break;
+        if (gravando && opts.frames_max > 0 && gravados >= opts.frames_max) break;
         if (!opts.windowed && !opts.play_to_end && ticks >= opts.ticks) break;
     }
 
@@ -147,13 +218,28 @@ int run_game(const GameOptions& opts) {
     std::printf("placar: jogador %d x %d IA | alvo %d | vencedor %d\n", world.score_player(),
                 world.score_ai(), world.target_score, world.winner());
 
+    if (gif.aberto()) {
+        gif.fechar();
+        std::printf("gif: %d quadros, %ld bytes (%s)\n", gif.quadros(), gif.bytes(),
+                    opts.gif.c_str());
+    }
+    if (!opts.seq_prefixo.empty()) {
+        std::printf("sequencia: %d PNG em %s*.png\n", gravados, opts.seq_prefixo.c_str());
+    }
+
     renderer->shutdown();
     delete renderer;
     platform->shutdown();
     delete platform;
     if (csv) std::fclose(csv);
+#if defined(ENGINE_HAVE_SDL3)
+    if (ctx) SDL_GL_DestroyContext(ctx);
+    if (janela) SDL_DestroyWindow(janela);
+    if (gravando) SDL_Quit();
+#endif
 
-    if (opts.play_to_end && world.phase() != PongPhase::Over) {
+    if (opts.play_to_end && world.phase() != PongPhase::Over &&
+        !(gravando && opts.frames_max > 0)) {
         ENG_WARN("game", "partida nao terminou em %lld ticks", teto);
         return 1;
     }

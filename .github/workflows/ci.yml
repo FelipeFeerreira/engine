@@ -17,3 +17,14 @@ jobs:
         run: |
           ./build/engine_tests
           ./build/engine --headless 300
+      - name: empacotar o binario headless
+        run: |
+          mkdir -p dist
+          cp build/engine build/engine_tests README.md LICENSE docs/RELEASE-v0.1.md dist/
+          tar -czf engine-linux-x86_64-release.tar.gz -C dist .
+      - name: guardar o artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-linux-x86_64-release
+          path: engine-linux-x86_64-release.tar.gz
+          retention-days: 90

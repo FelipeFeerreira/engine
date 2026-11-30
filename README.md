@@ -38,7 +38,7 @@ O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas 
 ## Rodar
 
 ```sh
-./build/engine_tests                     # suíte de lógica: 507 checagens
+./build/engine_tests                     # suíte de lógica: 561 checagens
 ./build/engine_gl_tests                  # suíte de GL (FBO + glReadPixels): 132 checagens
 ./build/engine bench 200 --frames 40     # desempenho 3D em 1920x1080 (400 chamadas, 4,8 ms)
 ./build/engine bench 200 --frames 40 --instanced   # 2 chamadas, 2,7 ms
@@ -59,6 +59,23 @@ O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas 
 | `logs/frame.csv` | uma linha por frame: `frame,tick_ms,render_ms,frame_ms,mem_kb,draw_calls,entities` (é a fonte dos números abaixo) |
 | `logs/engine.log` | log com categoria e timestamp |
 | `logs/crash.log` | backtrace quando algo aborta |
+
+## O Pong (P1)
+
+![Pong rodando](docs/img/pong.gif)
+
+GIF de 2,5 s (62 quadros, 640x360, 49 KB) gravado pelo próprio render com
+`--screenshot-seq` — sem gravador de tela. Números medidos nesta máquina
+(Intel UHD 630, Mesa 26.0.8):
+
+| Medida | Valor | Comando |
+|---|---|---|
+| Partida completa | **5x0 em 5049 ticks** (~84 s a 60 Hz) | `./build/engine game --headless 20000 --to-end` |
+| Chamadas de desenho | **1 por quadro** | idem (log `chamadas/frame`) |
+| Sprites por quadro | **237** | idem |
+| Loop de lógica (sem GPU, Release) | 5049 ticks em **66 ms** | `time ./build/engine game --headless 20000 --to-end` |
+| Binário jogável (Release, GL + editor) | **2.194.008 B** | `cmake -B build-rel-gl -DCMAKE_BUILD_TYPE=Release` |
+| Binário do CI (Release, sem SDL3, só headless) | **783.048 B** | build do CI (`ci.yml`) |
 
 ![Demo 3D rodando](docs/img/demo.gif)
 
