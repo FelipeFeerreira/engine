@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <array>
 #include <cstring>
+#include <filesystem>
 #include <vector>
 
 #include "core/arena.h"
@@ -1709,6 +1710,11 @@ void test_skin_animacao() {
 }  // namespace
 
 int main() {
+    // Rascunho dos testes: o diretório é criado aqui, não herdado da máquina do autor
+    // (antes o /tmp/opencode só existia nela e 35 testes falhavam num clone limpo).
+    std::error_code ec_fs;
+    std::filesystem::create_directories("/tmp/opencode", ec_fs);
+    if (ec_fs) std::fprintf(stderr, "aviso: nao consegui criar /tmp/opencode: %s\n", ec_fs.message().c_str());
     test_loop_60hz();
     test_loop_cap();
     test_arena();
