@@ -1,8 +1,8 @@
-# engine (nome provisório)
+# engine
 
-Engine de jogo própria em C++20, feita para portfólio (versão em inglês para portfólio: [`PORTFOLIO.md`](PORTFOLIO.md)): renderer 2D, editor com gizmo e
-undo, e um jogo (Pong) jogável feito só com a engine. Escopo no vault FelipeBrain
-(`30-Projetos/jogos/plano-engine-propria.md`); checklist por marco em
+Engine de jogo própria em C++20 sobre OpenGL 4.6: renderer 2D, renderer 3D com shadow map, carregador glTF, editor com gizmo e undo, e o Pong jogável feito só com ela. As dependências externas são só bibliotecas vendorizadas em [`third_party/`](third_party) (SDL3 para janela, ImGui para o editor, glm e stb) — o resto é código deste repositório.
+
+Versão em inglês para portfólio: [`PORTFOLIO.md`](PORTFOLIO.md). Checklist por marco em
 [`docs/M1.md`](docs/M1.md), [`docs/M2.md`](docs/M2.md) e [`docs/M3.md`](docs/M3.md).
 
 ## Estado em 21/11/2026

@@ -1,5 +1,7 @@
-# CI do Linux: compila e roda os testes do núcleo (não prova janela — CI não tem tela).
-# Só roda quando o repositório existir no GitHub.
+# CI do Linux: compila o núcleo com cmake e roda os testes.
+# O runner não tem SDL3 instalado; sem ela o alvo `engine` sai sem janela (modo headless),
+# o que basta para provar compilação e testes. Janela e OpenGL 4.6 só se verificam numa
+# máquina com display - o alvo engine_gl_tests devolve SKIP onde não há tela.
 name: ci
 on: [push, pull_request]
 jobs:
@@ -7,8 +9,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: build + test
+      - name: configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: build
+        run: cmake --build build -j"$(nproc)"
+      - name: test
         run: |
-          make -j"$(nproc)"
           ./build/engine_tests
-          ./build/engine 600
+          ./build/engine --headless 300
