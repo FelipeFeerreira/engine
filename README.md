@@ -39,8 +39,8 @@ O `Makefile` faz o mesmo build sem cmake (`make`, `make test`, `make run`), mas 
 
 ```sh
 ./build/engine_tests                     # suíte de lógica: 561 checagens
-./build/engine_gl_tests                  # suíte de GL (FBO + glReadPixels): 132 checagens
-./build/engine bench 200 --frames 40     # desempenho 3D em 1920x1080 (400 chamadas, 4,8 ms)
+./build/engine_gl_tests                  # suíte de GL (FBO + glReadPixels): 208 checagens
+./build/engine bench 200 --frames 40     # desempenho 3D em 1920x1080 (400 chamadas, 9,8 ms em 30/11/2026)
 ./build/engine bench 200 --frames 40 --instanced   # 2 chamadas, 2,7 ms
 ./build/engine 600                       # smoke headless: 600 frames, 600 ticks, 0 descartados
 ./build/engine window 300                # janela real (ESC fecha)
@@ -107,6 +107,19 @@ O play roda num FBO de **1280x720** e o painel recebe um blit letterbox, então 
 a janela não distorce. No editor, o painel do jogo mostra a cena (edição) ou o Pong (play).
 
 ## Números medidos
+
+Atual, **medido em 30/11/2026** (Release, Intel UHD 630, mediana de 5 execuções fora da tela, com
+outros serviços rodando na máquina):
+
+| Medida | Valor |
+|---|---|
+| Suíte de lógica | **561/561** |
+| Suíte de GL (precisa de display) | **208/208** |
+| Demo 1920x1080 | **16 chamadas, 5,8 ms (173 fps)**, faixa de 171 a 180 fps |
+| Demo 1280x720 | **5,1 ms (196 fps)** |
+| `bench` 1080p, 200 objetos | **400 chamadas, 9,8 ms (102 fps)**; instanciado **2 chamadas, 5,5 ms (181 fps)** |
+
+### Histórico: medido em 21/11/2026
 
 RelWithDebInfo, g++ 15.2, Intel UHD 630 + Mesa 26.0.8, 21/11/2026. Todos saíram de execução
 nesta máquina; o que veio de teste está marcado no `docs/`.

@@ -6,24 +6,26 @@ hot reload) and two playable things built on it — a Pong and a small 3D collec
 demo. Everything is vendored or written here; no engine and no assets were downloaded.
 
 Every number below comes from a command in this repo, run on the machine described at the
-bottom. Nothing here is estimated.
+bottom. Nothing here is estimated. Test suites and frame timings were re-measured on
+**30 Nov 2026** (release build, median of 5 runs; the machine was running other services, so
+timings are noisy). The image calibration row is an earlier measurement, not re-run.
 
 ## Measured numbers
 
 | Measurement | Value | Command |
 |---|---|---|
-| Logic suite (no GPU) | **557/557** | `./build/engine_tests` |
-| GL suite (FBO + `glReadPixels`) | **201/201** | `./build/engine_gl_tests` |
+| Logic suite (no GPU) | **561/561** (30 Nov 2026) | `./build/engine_tests` |
+| GL suite (FBO + `glReadPixels`) | **208/208** (30 Nov 2026) | `./build/engine_gl_tests` |
 | Gamma (linear → sRGB) | 0.50 → **188**, 0.18 → **118**, 1.00 → **255**, difference 0 each | `./build/engine_gl_tests` |
 | Tone mapping (ACES) | 8.0 linear at exposure 0.15: **255** without, **236** with; 2.0 gives **177** | `./build/engine_gl_tests` |
 | Image calibration (mean luma / stddev / saturation / clipping) | demo **115 / 42 / 81 / 0.8% (HUD only)**, editor **94 / 47 / 83 / 0%** | `python3 tools/medir_imagem.py docs/img/demo-tonemap.png docs/img/pbr.png` |
 | PBR vs hand computation (GGX) | metal 0/rough 0.3: expected **234**, measured **234**; metal 1/rough 0.8: expected **50**, measured **50** | `./build/engine_gl_tests` |
 | Normal map and roughness attenuation | 45-degree normal: expected **111**, measured **111**; roughness 0.2 → **255**, 0.9 → **135** | `./build/engine_gl_tests` |
-| 3D bench, 1920x1080, 200 objects, one draw each | **400 draw calls, ~11.0 ms/frame (91 fps)** with the present pass; **~10.7 ms (97 fps)** with it off (machine noise +-20%) | `./build/engine bench 200 --frames 40` (and `ENGINE_SEM_APRESENTAR=1`) |
-| Same scene, instanced | **2 draw calls, 2.688 ms/frame** | `./build/engine bench 200 --frames 40 --instanced` |
-| Directional shadow map cost (same bench, shadow off) | 200 calls, **2.088 ms** → shadow ≈ **+3.16 ms** | `./build/engine bench 200 --frames 40 --no-shadow` |
-| Demo, 1280x720, offscreen | **15 draw calls, 3.308 ms/frame (302 fps)**, HUD 0.009 ms | `./build/engine demo --headless 20000 --to-end` |
-| Demo, 1920x1080, offscreen | 15 draw calls, **5.200 ms/frame (192 fps)** | `./build/engine demo --headless 20000 --to-end --size 1920x1080` |
+| 3D bench, 1920x1080, 200 objects, one draw each | **400 draw calls, 9.8 ms/frame (102 fps)**, range 81–120 fps; present pass off: **10.4 ms (96 fps)** | `./build/engine bench 200 --frames 40` (and `ENGINE_SEM_APRESENTAR=1`) |
+| Same scene, instanced | **2 draw calls, 5.5 ms/frame (181 fps)** | `./build/engine bench 200 --frames 40 --instanced` |
+| Directional shadow map cost (same bench, shadow off) | 200 calls, **7.8 ms** → shadow ≈ **+2.0 ms** (within run-to-run noise) | `./build/engine bench 200 --frames 40 --no-shadow` |
+| Demo, 1280x720, offscreen | **16 draw calls, 5.1 ms/frame (196 fps)** | `./build/engine demo --headless 20000 --to-end` |
+| Demo, 1920x1080, offscreen | 16 draw calls, **5.8 ms/frame (173 fps)**, range 171–180 fps | `./build/engine demo --headless 20000 --to-end --size 1920x1080` |
 | Demo rule check (deterministic bot) | collects **6 of 6 items in 499 ticks (8.3 s)** | `./build/engine demo --headless 20000 --to-end` |
 | Pong, deterministic match | **5x0 in 5049 ticks** | `./build/engine game --headless 20000 --to-end` |
 | Shadow correctness (pixel A/B) | **768 px darkened, 0 brightened**, max drop 423 levels | `./build/engine_gl_tests` |
